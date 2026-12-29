@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: plan approved. Slice S0 (skeleton) implemented; frontend lint/build verified, Docker and deployment pending.
+Status: plan approved. Slice S0 (skeleton) verified locally in Docker; GitHub remote and deployment pending.
 
 ## 1. What I built (2-3 lines)
 Planned: a web app and an MCP server for tracking clients, projects and tasks, so an account manager can check and update task status from the browser or by asking Claude.
