@@ -51,6 +51,10 @@ def test_create_endpoints_require_auth(authed_client) -> None:
         "/tasks",
         json={"project_id": 1, "title": "Unauthorized", "due_date": "2026-12-31"},
     ).status_code == 401
+    assert client.patch("/tasks/1/status", json={"status": "done"}).status_code == 401
+    assert client.patch(
+        "/tasks/1/due-date", json={"due_date": "2026-12-31"}
+    ).status_code == 401
 
 
 def test_create_client_validation_and_duplicate(authed_client) -> None:
@@ -230,6 +234,70 @@ def test_create_task_validation_and_duplicate(authed_client) -> None:
     )
     assert blank_owner.status_code == 422
     assert "owner" in blank_owner.json()["detail"]
+
+
+def test_update_task_status_and_due_date(authed_client) -> None:
+    client, headers = authed_client
+    project_id = client.get("/projects", headers=headers).json()[0]["id"]
+    created = client.post(
+        "/tasks",
+        json={"project_id": project_id, "title": "S6 update target", "due_date": "2027-01-10"},
+        headers=headers,
+    )
+    assert created.status_code == 201
+    task_id = created.json()["id"]
+
+    status_update = client.patch(
+        f"/tasks/{task_id}/status",
+        json={"status": "in_progress"},
+        headers=headers,
+    )
+    assert status_update.status_code == 200
+    assert status_update.json() == {
+        "task_id": task_id,
+        "old_status": "todo",
+        "new_status": "in_progress",
+    }
+
+    due_date_update = client.patch(
+        f"/tasks/{task_id}/due-date",
+        json={"due_date": "2027-01-12"},
+        headers=headers,
+    )
+    assert due_date_update.status_code == 200
+    assert due_date_update.json() == {
+        "task_id": task_id,
+        "old_due_date": "2027-01-10",
+        "new_due_date": "2027-01-12",
+    }
+
+    bad_status = client.patch(
+        f"/tasks/{task_id}/status",
+        json={"status": "blocked"},
+        headers=headers,
+    )
+    assert bad_status.status_code == 422
+    assert "status" in str(bad_status.json()["detail"])
+    bad_date = client.patch(
+        f"/tasks/{task_id}/due-date",
+        json={"due_date": "not-a-date"},
+        headers=headers,
+    )
+    assert bad_date.status_code == 422
+    assert "due_date" in str(bad_date.json()["detail"])
+
+    missing_status = client.patch(
+        "/tasks/999999/status",
+        json={"status": "done"},
+        headers=headers,
+    )
+    assert missing_status.status_code == 404
+    missing_due_date = client.patch(
+        "/tasks/999999/due-date",
+        json={"due_date": "2027-01-12"},
+        headers=headers,
+    )
+    assert missing_due_date.status_code == 404
 
 
 def test_clients_and_projects_endpoints(authed_client) -> None:

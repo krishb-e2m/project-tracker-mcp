@@ -12,6 +12,7 @@ from app.services.tracker_service import (
     InvalidInputError,
     UnknownEntityError,
     UnknownProjectError,
+    UnknownTaskError,
 )
 
 router = APIRouter(tags=["tasks"])
@@ -33,6 +34,26 @@ class TaskOut(BaseModel):
     client: str
     project: str
     owner: str | None
+
+
+class TaskStatusPatch(BaseModel):
+    status: Literal["todo", "in_progress", "done"]
+
+
+class TaskDueDatePatch(BaseModel):
+    due_date: date
+
+
+class TaskStatusUpdateOut(BaseModel):
+    task_id: int
+    old_status: Literal["todo", "in_progress", "done"]
+    new_status: Literal["todo", "in_progress", "done"]
+
+
+class TaskDueDateUpdateOut(BaseModel):
+    task_id: int
+    old_due_date: date
+    new_due_date: date
 
 
 class TaskListResponse(BaseModel):
@@ -80,6 +101,41 @@ def post_task(
         project=task.project.name,
         owner=task.owner.name if task.owner else None,
     )
+
+
+@router.patch("/tasks/{task_id}/status", response_model=TaskStatusUpdateOut)
+def patch_task_status(
+    task_id: int,
+    body: TaskStatusPatch,
+    _: AuthPrincipal = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TaskStatusUpdateOut:
+    """Update a task's status and return its old and new values."""
+    try:
+        result = tracker_service.update_task_status(db, task_id, body.status)
+    except InvalidInputError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except UnknownTaskError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return TaskStatusUpdateOut(**result)
+
+
+@router.patch("/tasks/{task_id}/due-date", response_model=TaskDueDateUpdateOut)
+def patch_task_due_date(
+    task_id: int,
+    body: TaskDueDatePatch,
+    _: AuthPrincipal = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TaskDueDateUpdateOut:
+    """Update a task's due date and return its old and new values."""
+    try:
+        result = tracker_service.update_task_due_date(db, task_id, body.due_date)
+    except UnknownTaskError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return TaskDueDateUpdateOut(**result)
 
 
 @router.get("/tasks", response_model=TaskListResponse)

@@ -1,4 +1,5 @@
 import argparse
+from datetime import date
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
@@ -51,6 +52,18 @@ class SearchTasksResult(BaseModel):
     total: int
     truncated: bool
     tasks: list[TaskSummary]
+
+
+class TaskStatusUpdateResult(BaseModel):
+    task_id: int
+    old_status: Literal["todo", "in_progress", "done"]
+    new_status: Literal["todo", "in_progress", "done"]
+
+
+class TaskDueDateUpdateResult(BaseModel):
+    task_id: int
+    old_due_date: date
+    new_due_date: date
 
 
 def _task_list(params: dict[str, str]) -> TaskListResponse:
@@ -150,6 +163,67 @@ def search_tasks(
         truncated=result.truncated,
         tasks=result.items,
     )
+
+
+@mcp.tool()
+def create_task(
+    project_id: int,
+    title: str,
+    due_date: date,
+    owner_name: Annotated[
+        str | None,
+        Field(description="Optional team member name to assign as owner."),
+    ] = None,
+) -> TaskSummary:
+    """Use when: creating a task in a known project; find its id with list_projects first.
+
+    Returns: the created task id, title, status, due date, client, project, and owner.
+    """
+    payload = tracker_api.post_json(
+        "/tasks",
+        {
+            "project_id": project_id,
+            "title": title,
+            "due_date": due_date.isoformat(),
+            "owner": owner_name,
+        },
+    )
+    try:
+        return TaskSummary.model_validate(payload)
+    except ValidationError as exc:
+        raise ToolError("Tracker API returned invalid task data") from exc
+
+
+@mcp.tool()
+def update_task_status(
+    task_id: int,
+    status: Literal["todo", "in_progress", "done"],
+) -> TaskStatusUpdateResult:
+    """Use when: changing a task to todo, in progress, or done; search_tasks finds its id.
+
+    Returns: the task id, old status, and new status.
+    """
+    payload = tracker_api.patch_json(f"/tasks/{task_id}/status", {"status": status})
+    try:
+        return TaskStatusUpdateResult.model_validate(payload)
+    except ValidationError as exc:
+        raise ToolError("Tracker API returned invalid task status data") from exc
+
+
+@mcp.tool()
+def update_task_due_date(task_id: int, due_date: date) -> TaskDueDateUpdateResult:
+    """Use when: moving a task to a new calendar date; search_tasks finds its id.
+
+    Returns: the task id, old due date, and new due date.
+    """
+    payload = tracker_api.patch_json(
+        f"/tasks/{task_id}/due-date",
+        {"due_date": due_date.isoformat()},
+    )
+    try:
+        return TaskDueDateUpdateResult.model_validate(payload)
+    except ValidationError as exc:
+        raise ToolError("Tracker API returned invalid task due-date data") from exc
 
 
 def main() -> None:

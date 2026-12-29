@@ -33,9 +33,9 @@ Checks: docker compose up -d --build; docker compose exec -T backend ruff check 
 ## Status
 Done and live: S0 skeleton, S1 data model and seed, S2 auth, S3 board (GET /clients, /projects, /tasks in tracker_service.py).
 Done and merged: S4 create forms (POST /clients, /projects, /tasks with validation, duplicate handling, and refresh after creation).
-Done on feature/mcp-read: S5 read-only MCP server with list_projects, get_overdue_tasks, and search_tasks, all calling the protected REST API.
+Done and merged: S5 read-only MCP server with list_projects, get_overdue_tasks, and search_tasks, all calling the protected REST API.
+Done on feature/mcp-write: S6 adds create_task, update_task_status, and update_task_due_date MCP tools through the protected REST API, plus task status and due-date PATCH endpoints.
 Remaining:
-S6 feature/mcp-write: create_task(project_id, title, due_date, owner_name?), update_task_status(task_id, status), update_task_due_date(task_id, due_date), plus PATCH /tasks/{id}/status and /tasks/{id}/due-date
 S7 feature/release: phone check, README (screenshot, schema diagram, live URL, login, env names, tests), gap check against Parts C and H
 
 ## MCP design (S5, S6)
