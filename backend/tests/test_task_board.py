@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.config import get_settings
@@ -17,13 +18,20 @@ def authed_client(db_session):
     """FastAPI TestClient with isolated test DB and X-API-Key header."""
     seed_data(db_session)
 
-    def _override_get_db():
-        yield db_session
+    with Session(
+        bind=db_session.connection(),
+        join_transaction_mode="create_savepoint",
+    ) as request_session:
 
-    app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as client:
-        yield client, {"X-API-Key": get_settings().mcp_api_key}
-    app.dependency_overrides.clear()
+        def _override_get_db():
+            yield request_session
+
+        app.dependency_overrides[get_db] = _override_get_db
+        try:
+            with TestClient(app) as client:
+                yield client, {"X-API-Key": get_settings().mcp_api_key}
+        finally:
+            app.dependency_overrides.clear()
 
 
 def test_list_endpoints_require_auth(authed_client) -> None:
@@ -31,6 +39,197 @@ def test_list_endpoints_require_auth(authed_client) -> None:
     assert client.get("/clients").status_code == 401
     assert client.get("/projects").status_code == 401
     assert client.get("/tasks").status_code == 401
+
+
+def test_create_endpoints_require_auth(authed_client) -> None:
+    client, _ = authed_client
+    assert client.post("/clients", json={"name": "Unauthorized"}).status_code == 401
+    assert client.post(
+        "/projects", json={"client": "Brightside Studio", "name": "Unauthorized"}
+    ).status_code == 401
+    assert client.post(
+        "/tasks",
+        json={"project_id": 1, "title": "Unauthorized", "due_date": "2026-12-31"},
+    ).status_code == 401
+
+
+def test_create_client_validation_and_duplicate(authed_client) -> None:
+    client, headers = authed_client
+
+    created = client.post("/clients", json={"name": "  New S4 Client  "}, headers=headers)
+    assert created.status_code == 201
+    assert created.json()["name"] == "New S4 Client"
+    assert created.json()["id"] > 0
+
+    duplicate = client.post("/clients", json={"name": "new s4 client"}, headers=headers)
+    assert duplicate.status_code == 409
+
+    blank = client.post("/clients", json={"name": "  "}, headers=headers)
+    assert blank.status_code == 422
+    assert "name" in blank.json()["detail"]
+
+    too_long = client.post("/clients", json={"name": "x" * 201}, headers=headers)
+    assert too_long.status_code == 422
+    assert "name" in too_long.json()["detail"]
+
+
+def test_create_project_validation_and_duplicate(authed_client) -> None:
+    client, headers = authed_client
+    payload = {"client": "  Brightside Studio  ", "name": "  S4 Project  "}
+
+    created = client.post("/projects", json=payload, headers=headers)
+    assert created.status_code == 201
+    assert created.json()["client"] == "Brightside Studio"
+    assert created.json()["name"] == "S4 Project"
+
+    duplicate = client.post(
+        "/projects", json={"client": "brightside studio", "name": "s4 project"}, headers=headers
+    )
+    assert duplicate.status_code == 409
+
+    unknown_client = client.post(
+        "/projects", json={"client": "Missing Client", "name": "Other"}, headers=headers
+    )
+    assert unknown_client.status_code == 400
+    assert "Brightside Studio" in unknown_client.json()["detail"]
+
+    blank_client = client.post(
+        "/projects", json={"client": " ", "name": "Other"}, headers=headers
+    )
+    assert blank_client.status_code == 422
+    assert "client" in blank_client.json()["detail"]
+
+    blank_name = client.post(
+        "/projects", json={"client": "Brightside Studio", "name": " "}, headers=headers
+    )
+    assert blank_name.status_code == 422
+    assert "name" in blank_name.json()["detail"]
+
+    long_name = client.post(
+        "/projects",
+        json={"client": "Brightside Studio", "name": "x" * 201},
+        headers=headers,
+    )
+    assert long_name.status_code == 422
+    assert "name" in long_name.json()["detail"]
+
+
+def test_create_task_validation_and_duplicate(authed_client) -> None:
+    client, headers = authed_client
+    project = client.post(
+        "/projects",
+        json={"client": "Brightside Studio", "name": "S4 Task Project"},
+        headers=headers,
+    )
+    assert project.status_code == 201
+    project_id = project.json()["id"]
+
+    created = client.post(
+        "/tasks",
+        json={
+            "project_id": project_id,
+            "title": "  S4 task  ",
+            "due_date": "2027-01-15",
+            "owner": "  Aarav Mehta  ",
+            "status": "in_progress",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    assert created.json()["title"] == "S4 task"
+    assert created.json()["owner"] == "Aarav Mehta"
+    assert created.json()["status"] == "in_progress"
+    assert created.json()["due_date"] == "2027-01-15"
+
+    default_status = client.post(
+        "/tasks",
+        json={"project_id": project_id, "title": "Default status", "due_date": "2027-01-16"},
+        headers=headers,
+    )
+    assert default_status.status_code == 201
+    assert default_status.json()["status"] == "todo"
+    assert default_status.json()["owner"] is None
+
+    duplicate = client.post(
+        "/tasks",
+        json={"project_id": project_id, "title": "s4 TASK", "due_date": "2027-01-15"},
+        headers=headers,
+    )
+    assert duplicate.status_code == 409
+
+    unknown_project = client.post(
+        "/tasks",
+        json={"project_id": 999999, "title": "Missing project", "due_date": "2027-01-15"},
+        headers=headers,
+    )
+    assert unknown_project.status_code == 404
+
+    unknown_owner = client.post(
+        "/tasks",
+        json={
+            "project_id": project_id,
+            "title": "Unknown owner",
+            "due_date": "2027-01-15",
+            "owner": "Nobody Here",
+        },
+        headers=headers,
+    )
+    assert unknown_owner.status_code == 400
+    assert "Aarav Mehta" in unknown_owner.json()["detail"]
+
+    bad_date = client.post(
+        "/tasks",
+        json={"project_id": project_id, "title": "Bad date", "due_date": "not-a-date"},
+        headers=headers,
+    )
+    assert bad_date.status_code == 422
+    assert "due_date" in str(bad_date.json()["detail"])
+
+    bad_status = client.post(
+        "/tasks",
+        json={
+            "project_id": project_id,
+            "title": "Bad status",
+            "due_date": "2027-01-15",
+            "status": "blocked",
+        },
+        headers=headers,
+    )
+    assert bad_status.status_code == 422
+    assert "status" in str(bad_status.json()["detail"])
+
+    blank_title = client.post(
+        "/tasks",
+        json={"project_id": project_id, "title": " ", "due_date": "2027-01-15"},
+        headers=headers,
+    )
+    assert blank_title.status_code == 422
+    assert "title" in blank_title.json()["detail"]
+
+    long_title = client.post(
+        "/tasks",
+        json={
+            "project_id": project_id,
+            "title": "x" * 201,
+            "due_date": "2027-01-15",
+        },
+        headers=headers,
+    )
+    assert long_title.status_code == 422
+    assert "title" in long_title.json()["detail"]
+
+    blank_owner = client.post(
+        "/tasks",
+        json={
+            "project_id": project_id,
+            "title": "Blank owner",
+            "due_date": "2027-01-15",
+            "owner": " ",
+        },
+        headers=headers,
+    )
+    assert blank_owner.status_code == 422
+    assert "owner" in blank_owner.json()["detail"]
 
 
 def test_clients_and_projects_endpoints(authed_client) -> None:

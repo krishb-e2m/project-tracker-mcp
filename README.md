@@ -4,11 +4,11 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S3 (`feature/task-board`) — Protected `GET /clients`, `GET /projects`, `GET /tasks` (with IST overdue/this-week rules, counts per client, and truncation flag), plus Clients and Board screens.
+- **Current slice:** S4 (`feature/create-forms`) — Protected create endpoints and forms for clients, projects, and tasks, with validation, duplicate handling, and data refresh after saves. The S3 task board and IST filters remain available.
 
 ## Screenshot
 
-_Pending UI slices (S3/S4)._
+_Pending final UI screenshot (S7)._
 
 ## Live URL & Demo Login
 

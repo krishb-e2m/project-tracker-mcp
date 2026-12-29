@@ -2,20 +2,118 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Client, Project, Task, TeamMember
 
 IST = ZoneInfo("Asia/Kolkata")
+MAX_NAME_LENGTH = 200
 
 
 class UnknownEntityError(ValueError):
     """Raised when a client or owner name does not match any record."""
 
 
+class InvalidInputError(ValueError):
+    """Raised when a create request contains an invalid field value."""
+
+
+class UnknownProjectError(LookupError):
+    """Raised when a project id does not match any record."""
+
+
+class DuplicateEntityError(ValueError):
+    """Raised when a create request violates a case-insensitive unique constraint."""
+
+
 def get_today_ist() -> date:
     """Return today's date in the Asia/Kolkata timezone."""
     return datetime.now(IST).date()
+
+
+def _clean_text(value: str, field: str, max_length: int = MAX_NAME_LENGTH) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise InvalidInputError(f"{field} cannot be blank")
+    if len(cleaned) > max_length:
+        raise InvalidInputError(f"{field} cannot exceed {max_length} characters")
+    return cleaned
+
+
+def _commit_creation(db: Session, constraint: str, message: str) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        diagnostic = getattr(exc.orig, "diag", None)
+        if getattr(diagnostic, "constraint_name", None) == constraint:
+            raise DuplicateEntityError(message) from exc
+        raise
+
+
+def create_client(db: Session, name: str) -> Client:
+    """Create a client after normalizing and validating its name."""
+    client = Client(name=_clean_text(name, "name"))
+    db.add(client)
+    _commit_creation(db, "uq_clients_name_lower", "A client with this name already exists")
+    db.refresh(client)
+    return client
+
+
+def create_project(db: Session, client_name: str, name: str) -> Project:
+    """Create a project for a named client."""
+    cleaned_client_name = _clean_text(client_name, "client")
+    client = _resolve_client(db, cleaned_client_name)
+    project = Project(client_id=client.id, name=_clean_text(name, "name"))
+    db.add(project)
+    _commit_creation(
+        db,
+        "uq_projects_client_name_lower",
+        "A project with this name already exists for this client",
+    )
+    db.refresh(project)
+    return project
+
+
+def create_task(
+    db: Session,
+    project_id: int,
+    title: str,
+    due_date: date,
+    owner_name: str | None = None,
+    status: str = "todo",
+) -> Task:
+    """Create a task, resolving its project and optional owner by name."""
+    if status not in {"todo", "in_progress", "done"}:
+        raise InvalidInputError("status must be todo, in_progress, or done")
+
+    project = db.scalar(
+        select(Project).where(Project.id == project_id).options(joinedload(Project.client))
+    )
+    if project is None:
+        raise UnknownProjectError(f"Unknown project_id '{project_id}'")
+
+    owner_id = None
+    if owner_name is not None:
+        owner = _resolve_owner(db, _clean_text(owner_name, "owner"))
+        owner_id = owner.id
+
+    task = Task(
+        project_id=project.id,
+        owner_id=owner_id,
+        title=_clean_text(title, "title"),
+        status=status,
+        due_date=due_date,
+    )
+    db.add(task)
+    _commit_creation(
+        db,
+        "uq_tasks_project_title_lower",
+        "A task with this title already exists in this project",
+    )
+    db.refresh(task)
+    return task
 
 
 def get_week_bounds(today: date) -> tuple[date, date]:

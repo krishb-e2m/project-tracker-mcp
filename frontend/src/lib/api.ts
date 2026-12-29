@@ -21,6 +21,20 @@ export interface ClientItem {
   created_at: string;
 }
 
+export interface ProjectItem {
+  id: number;
+  client_id: number;
+  client: string;
+  name: string;
+  created_at: string;
+}
+
+export interface TeamMemberItem {
+  id: number;
+  name: string;
+  email: string;
+}
+
 export interface TaskItem {
   id: number;
   title: string;
@@ -65,9 +79,19 @@ export function clearStoredToken(): void {
 
 async function readErrorDetail(response: Response, fallback: string): Promise<string> {
   try {
-    const data = (await response.json()) as { detail?: string };
+    const data = (await response.json()) as {
+      detail?: string | { loc?: string[]; msg?: string }[];
+    };
     if (typeof data.detail === "string" && data.detail.trim()) {
       return data.detail;
+    }
+    if (Array.isArray(data.detail)) {
+      const messages = data.detail.map((error) => {
+        const field = error.loc?.filter((part) => part !== "body").join(".");
+        const message = error.msg || "Invalid value";
+        return field ? `${field}: ${message}` : message;
+      });
+      if (messages.length > 0) return messages.join("; ");
     }
   } catch {
     // Ignore non-JSON error bodies
@@ -75,14 +99,21 @@ async function readErrorDetail(response: Response, fallback: string): Promise<st
   return fallback;
 }
 
-async function authFetch<T>(path: string, fallbackError: string): Promise<T> {
+async function authFetch<T>(
+  path: string,
+  fallbackError: string,
+  options: RequestInit = {}
+): Promise<T> {
   const token = getStoredToken();
   if (!token) {
     throw new UnauthorizedError("Please sign in.");
   }
 
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    ...options,
+    headers,
     cache: "no-store",
   });
 
@@ -119,6 +150,44 @@ export async function login(email: string, password: string): Promise<LoginRespo
 
 export async function fetchClients(): Promise<ClientItem[]> {
   return authFetch<ClientItem[]>("/clients", "Failed to load clients");
+}
+
+export async function createClient(name: string): Promise<ClientItem> {
+  return authFetch<ClientItem>("/clients", "Failed to create client", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function fetchProjects(): Promise<ProjectItem[]> {
+  return authFetch<ProjectItem[]>("/projects", "Failed to load projects");
+}
+
+export async function createProject(client: string, name: string): Promise<ProjectItem> {
+  return authFetch<ProjectItem>("/projects", "Failed to create project", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client, name }),
+  });
+}
+
+export async function fetchTeamMembers(): Promise<TeamMemberItem[]> {
+  return authFetch<TeamMemberItem[]>("/team-members", "Failed to load team members");
+}
+
+export async function createTask(input: {
+  project_id: number;
+  title: string;
+  due_date: string;
+  owner: string | null;
+  status: TaskItem["status"];
+}): Promise<TaskItem> {
+  return authFetch<TaskItem>("/tasks", "Failed to create task", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
 }
 
 export async function fetchTasks(params: {
