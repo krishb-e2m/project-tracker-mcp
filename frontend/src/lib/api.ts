@@ -3,11 +3,6 @@ export const API_BASE_URL =
 
 const TOKEN_STORAGE_KEY = "pt_access_token";
 
-export interface HealthResponse {
-  status: string;
-  service: string;
-}
-
 export interface TeamMember {
   id: number;
   name: string;
@@ -19,6 +14,32 @@ export interface LoginResponse {
   token_type: string;
   member: TeamMember;
 }
+
+export interface ClientItem {
+  id: number;
+  name: string;
+  created_at: string;
+}
+
+export interface TaskItem {
+  id: number;
+  title: string;
+  status: "todo" | "in_progress" | "done";
+  due_date: string;
+  client: string;
+  project: string;
+  owner: string | null;
+}
+
+export interface TaskListResponse {
+  items: TaskItem[];
+  total: number;
+  counts_per_client: Record<string, number>;
+  truncated: boolean;
+  today: string;
+}
+
+export type DueFilter = "all" | "overdue" | "this_week";
 
 export class UnauthorizedError extends Error {
   constructor(message = "Session expired. Please sign in again.") {
@@ -54,16 +75,28 @@ async function readErrorDetail(response: Response, fallback: string): Promise<st
   return fallback;
 }
 
-export async function fetchHealth(): Promise<HealthResponse> {
-  const response = await fetch(`${API_BASE_URL}/health`, {
+async function authFetch<T>(path: string, fallbackError: string): Promise<T> {
+  const token = getStoredToken();
+  if (!token) {
+    throw new UnauthorizedError("Please sign in.");
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
 
-  if (!response.ok) {
-    throw new Error(`API returned ${response.status}`);
+  if (response.status === 401) {
+    clearStoredToken();
+    throw new UnauthorizedError();
   }
 
-  return (await response.json()) as HealthResponse;
+  if (!response.ok) {
+    const message = await readErrorDetail(response, `${fallbackError} (${response.status})`);
+    throw new Error(message);
+  }
+
+  return (await response.json()) as T;
 }
 
 export async function login(email: string, password: string): Promise<LoginResponse> {
@@ -84,29 +117,21 @@ export async function login(email: string, password: string): Promise<LoginRespo
   return data;
 }
 
-export async function fetchTeamMembers(): Promise<TeamMember[]> {
-  const token = getStoredToken();
-  if (!token) {
-    throw new UnauthorizedError("Please sign in.");
+export async function fetchClients(): Promise<ClientItem[]> {
+  return authFetch<ClientItem[]>("/clients", "Failed to load clients");
+}
+
+export async function fetchTasks(params: {
+  client?: string;
+  due?: DueFilter;
+}): Promise<TaskListResponse> {
+  const search = new URLSearchParams();
+  search.set("limit", "200");
+  if (params.client) {
+    search.set("client", params.client);
   }
-
-  const response = await fetch(`${API_BASE_URL}/team-members`, {
-    headers: { Authorization: `Bearer ${token}` },
-    cache: "no-store",
-  });
-
-  if (response.status === 401) {
-    clearStoredToken();
-    throw new UnauthorizedError();
+  if (params.due && params.due !== "all") {
+    search.set("due", params.due);
   }
-
-  if (!response.ok) {
-    const message = await readErrorDetail(
-      response,
-      `Failed to load team members (${response.status})`
-    );
-    throw new Error(message);
-  }
-
-  return (await response.json()) as TeamMember[];
+  return authFetch<TaskListResponse>(`/tasks?${search.toString()}`, "Failed to load tasks");
 }
