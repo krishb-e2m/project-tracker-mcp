@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S2 (`feature/auth`) — JWT login (`POST /auth/login`), reusable JWT / `X-API-Key` auth dependency, `GET /team-members`, production secret startup checks, and frontend login/session handling.
+- **Current slice:** S3 (`feature/task-board`) — Protected `GET /clients`, `GET /projects`, `GET /tasks` (with IST overdue/this-week rules, counts per client, and truncation flag), plus Clients and Board screens.
 
 ## Screenshot
 

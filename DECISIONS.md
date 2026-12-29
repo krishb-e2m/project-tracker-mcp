@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S1 deployed; Slice S2 (auth: JWT login, X-API-Key dependency, /team-members, frontend login, production secret checks) implemented.
+Status: S2 deployed; Slice S3 (task board: /clients, /projects, /tasks with IST date rules, Clients & Board screens) implemented.
 
 ## 1. What I built (2-3 lines)
 Planned: a web app and an MCP server for tracking clients, projects and tasks, so an account manager can check and update task status from the browser or by asking Claude.
