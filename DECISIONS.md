@@ -1,0 +1,119 @@
+# DECISIONS.md: Project #01, Project tracker in Claude
+
+Status: plan approved. Slice S0 (skeleton) written, not yet verified in Docker or deployed.
+
+## 1. What I built (2-3 lines)
+Planned: a web app and an MCP server for tracking clients, projects and tasks, so an account manager can check and update task status from the browser or by asking Claude.
+
+## 2. Why this approach
+Planned approach:
+
+- Next.js (TypeScript) frontend, FastAPI backend, PostgreSQL, Alembic migrations.
+- One service layer in the backend holds all rules (overdue, due this week, name lookup). The web app and Claude both go through it, so their answers match.
+- The MCP server is a small Python service (official `mcp` SDK 2.x) that calls the backend REST API. It has no database credentials, so it cannot touch the database directly.
+- The compose service serves Streamable HTTP on localhost. Claude Desktop starts the same code over stdio with `docker compose exec`. The MCP server is not deployed.
+
+Considered and not picked:
+
+- MCP server importing the service functions: needs database access inside the MCP container and couples it to backend code.
+- `mcp-remote` bridge from Claude Desktop to local HTTP: an extra third-party tool.
+- Public remote MCP server: a stretch goal.
+
+Screens:
+
+1. **Login**: email and password.
+2. **Clients**: list of clients, create client.
+3. **Board**: task table for one client or all clients; filters All, Overdue, Due this week; create project and create task forms. "All clients" is there so demo step 2 can be compared on one screen.
+
+Every screen has loading, empty and error states and works on a phone.
+
+## 3. Data model
+Planned.
+
+```mermaid
+erDiagram
+    clients ||--o{ projects : has
+    projects ||--o{ tasks : has
+    team_members |o--o{ tasks : owns
+    clients {
+        int id PK
+        text name "unique, case-insensitive"
+        timestamptz created_at
+    }
+    projects {
+        int id PK
+        int client_id FK
+        text name "unique per client"
+        timestamptz created_at
+    }
+    tasks {
+        int id PK
+        int project_id FK
+        int owner_id FK "nullable = unassigned"
+        text title "unique per project"
+        text status "todo, in_progress, done"
+        date due_date "required"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    team_members {
+        int id PK
+        text name
+        text email "unique"
+        text password_hash
+    }
+```
+
+- A task reaches its client through its project, so the client is stored only once.
+- Overdue and due this week are calculated, not stored, so they cannot go stale.
+- Overdue: due date before today and status not done.
+- Due this week: due date in the current Monday to Sunday week and status not done.
+- "Today" is calculated in one place, in the `Asia/Kolkata` timezone.
+
+Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. The loader is safe to run twice.
+
+## 4. Where AI is used and how
+Planned.
+
+- **Claude (in Claude Desktop)** understands the question, picks a tool, fills its inputs (for example turns "Friday" into a date) and words the answer.
+- **Plain code** does all filtering, counting, date rules, name lookup and database writes.
+- **Checks:** every tool input is validated by its JSON schema and again by the backend. Unknown names return an error listing valid ones. Tools return small results with totals calculated in code.
+- The backend makes no AI calls.
+
+## 5. How I handled messy input
+Planned.
+
+- **Missing fields:** rejected with a message naming the field. Owner is optional.
+- **Duplicates:** unique constraints on client name, project name per client, task title per project, and member email.
+- **Unknown client or owner:** clear error with valid names; nothing is created.
+- **Bad files:** not applicable, as the project has no file upload.
+- **Timeouts:** the MCP server waits 10 seconds, then returns a readable error. Writes are not retried automatically.
+
+## 6. Architecture and deployment
+Planned.
+
+- Docker Compose services: `frontend`, `backend`, `db`, `mcp`. Migrations and seed run when the backend starts.
+- Vercel: frontend. Railway: backend and PostgreSQL.
+- The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
+- Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.
+- Added to the common repo structure: `mcp-server/` with its own Dockerfile.
+
+## 7. Cost and limits
+Estimate, not measured.
+
+- The app itself makes no paid AI calls.
+- One question in Claude: about 6,000 input and 400 output tokens, roughly $0.02 at Claude Sonnet 5.6 API prices ($2 / $10 per million tokens). On a Claude app plan it counts against usage limits instead.
+- Likely to break first: long task lists. Results are capped at 50 and say when they are cut off.
+
+## 8. What I skipped and what I'd add next
+Skipped (stretch goals or not required): remote MCP, weekly summary prompt, editing or deleting clients and projects, team member management, roles, live auto-refresh, embeddings (so no pgvector).
+
+What I'd add next: change task status from the web app.
+
+## 9. Demo steps and what happened in each
+Not run yet.
+
+1. Show the board in the web app.
+2. Ask Claude "What's overdue across all clients?" and compare with the board.
+3. Ask Claude to mark a task done, then refresh the web app.
+4. Show MCP Inspector listing the tools.
