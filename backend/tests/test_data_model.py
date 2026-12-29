@@ -7,19 +7,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
-from app.db import SessionLocal
 from app.models import Client, Project, Task, TeamMember
 from seed.load_seed import seed_data
 
 IST = ZoneInfo("Asia/Kolkata")
-
-
-@pytest.fixture()
-def db_session():
-    """Provide a database session wrapped in a transaction that rolls back after each test."""
-    with SessionLocal() as session:
-        yield session
-        session.rollback()
 
 
 def test_client_name_unique_case_insensitive(db_session) -> None:
@@ -159,3 +150,29 @@ def test_seed_counts_and_idempotency(db_session) -> None:
     expected_pw = get_settings().seed_demo_password.encode("utf-8")
     assert member.password_hash != get_settings().seed_demo_password
     assert bcrypt.checkpw(expected_pw, member.password_hash.encode("utf-8"))
+
+
+def test_reseed_preserves_modified_task_status_and_due_date(db_session) -> None:
+    seed_data(db_session)
+    task = db_session.scalar(
+        select(Task).where(func.lower(Task.title) == "update homepage hero and pricing")
+    )
+    assert task is not None
+
+    original_status = task.status
+    original_due_date = task.due_date
+    new_due_date = original_due_date + timedelta(days=10)
+    task.status = "done"
+    task.due_date = new_due_date
+    db_session.commit()
+
+    # Re-running seed must not overwrite existing task's status or due_date
+    seed_data(db_session)
+    db_session.refresh(task)
+    assert task.status == "done"
+    assert task.due_date == new_due_date
+
+    # Restore original values so repeated test runs start from clean seeded state
+    task.status = original_status
+    task.due_date = original_due_date
+    db_session.commit()
