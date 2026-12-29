@@ -23,8 +23,25 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    void checkHealth();
-  }, [checkHealth]);
+    let active = true;
+    fetchHealth()
+      .then((data) => {
+        if (!active) return;
+        setHealth(data);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setHealth(null);
+        setError(err instanceof Error ? err.message : "Failed to reach backend API");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <main className="container">
