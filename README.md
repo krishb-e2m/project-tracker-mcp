@@ -1,10 +1,10 @@
 # Project Tracker in Claude
 
-A client project and task tracker built for account managers, with a Next.js web app, a FastAPI REST API backed by PostgreSQL, and an MCP server (added in later slices) so Claude Desktop can query and update tasks through the same business rules.
+A client project and task tracker built for account managers, with a Next.js web app, a FastAPI REST API backed by PostgreSQL, and an MCP server so Claude Desktop can query and update tasks through the same business rules.
 
 ## Status
 
-- **Current slice:** S4 (`feature/create-forms`) — Protected create endpoints and forms for clients, projects, and tasks, with validation, duplicate handling, and data refresh after saves. The S3 task board and IST filters remain available.
+- **Current slice:** S5 (`feature/mcp-read`) — An MCP server with `list_projects`, `get_overdue_tasks`, and `search_tasks`; it calls the protected REST API and never accesses the database. The S3 board and S4 create forms remain available.
 
 ## Screenshot
 
@@ -46,7 +46,51 @@ Names only (see `.env.example` for local defaults):
 - `JWT_SECRET`
 - `JWT_EXPIRE_MINUTES`
 - `MCP_API_KEY`
+- `API_BASE_URL`
 - `NEXT_PUBLIC_API_URL`
+
+## MCP Read Tools (local)
+
+Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`. The three read-only tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`.
+
+### Claude Desktop on Windows
+
+Start the services with `docker compose up -d --build`, then add this entry to `%APPDATA%\Claude\claude_desktop_config.json`. Replace the project path if the repository is elsewhere:
+
+```json
+{
+  "mcpServers": {
+    "project-tracker": {
+      "command": "docker",
+      "args": [
+        "compose",
+        "--project-directory",
+        "C:\\path\\to\\project-tracker",
+        "exec",
+        "-T",
+        "mcp",
+        "python",
+        "server.py"
+      ]
+    }
+  }
+}
+```
+
+Fully quit and reopen Claude Desktop after saving the configuration.
+
+### MCP Inspector
+
+1. Start the services: `docker compose up -d --build`.
+2. In PowerShell, run:
+
+   ```powershell
+   $env:MCP_INSPECTOR_SECRET_STORE = "memory"
+   npx.cmd -y @modelcontextprotocol/inspector --server-url http://localhost:8001/mcp --transport http
+   ```
+
+3. In the Inspector, connect to the server.
+4. Open **Tools** to inspect and call the three read tools.
 
 ## Database Schema
 
@@ -99,4 +143,13 @@ docker compose exec backend pytest
 cd frontend
 npm run lint
 npm run build
+```
+
+### MCP server
+
+```bash
+cd mcp-server
+python -m pip install -r requirements-dev.txt
+ruff check --select E,F,I --line-length 100 .
+pytest
 ```

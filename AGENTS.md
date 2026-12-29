@@ -32,14 +32,29 @@ Checks: docker compose up -d --build; docker compose exec -T backend ruff check 
 
 ## Status
 Done and live: S0 skeleton, S1 data model and seed, S2 auth, S3 board (GET /clients, /projects, /tasks in tracker_service.py).
-Done on feature/create-forms: S4 create forms (POST /clients, /projects, /tasks with validation, duplicate handling, and refresh after creation).
+Done and merged: S4 create forms (POST /clients, /projects, /tasks with validation, duplicate handling, and refresh after creation).
+Done on feature/mcp-read: S5 read-only MCP server with list_projects, get_overdue_tasks, and search_tasks, all calling the protected REST API.
 Remaining:
-S5 feature/mcp-read: mcp service; list_projects(client_name?), get_overdue_tasks(client_name?), search_tasks(query?, client_name?, owner_name?, status?, due?)
 S6 feature/mcp-write: create_task(project_id, title, due_date, owner_name?), update_task_status(task_id, status), update_task_due_date(task_id, due_date), plus PATCH /tasks/{id}/status and /tasks/{id}/due-date
 S7 feature/release: phone check, README (screenshot, schema diagram, live URL, login, env names, tests), gap check against Parts C and H
 
 ## MCP design (S5, S6)
 Calls the REST API only (API_BASE_URL, MCP_API_KEY), never the database. 10s timeout, readable errors, no automatic retry on writes, small structured results. Descriptions say when to use each tool and what it returns; search asks the user when several tasks match. The compose service runs Streamable HTTP published on 127.0.0.1; Claude Desktop uses stdio from the same code via "docker compose exec -T mcp python server.py". Never print to stdout in stdio mode. MCP is not deployed.
+Only tools. No MCP resources or prompts (the weekly summary prompt is a stretch goal).
+
+| Tool | Use when | API call | Returns |
+|---|---|---|---|
+| list_projects | finding a project or its id | GET /projects | id, name, client |
+| get_overdue_tasks | any overdue question, one client or all | GET /tasks?due=overdue | today, total, counts per client, truncated, tasks |
+| search_tasks | finding a task by words, owner, status, or due this week | GET /tasks with filters | total, truncated, tasks with ids |
+| create_task | adding a task; get project_id from list_projects first | POST /tasks | created task |
+| update_task_status | marking a task todo, in progress or done; search first for the id | PATCH /tasks/{id}/status | old and new status |
+| update_task_due_date | moving a date; search first for the id | PATCH /tasks/{id}/due-date | old and new date |
+
+The text above "Use when" and "Returns" must appear in each tool's description, because Claude chooses tools from it.
+Inputs are typed: enums for status and due, ISO dates for due_date.
+Errors from the API (such as the list of valid client names) are passed back to Claude unchanged.
+SDK: register with @mcp.tool(); the docstring is the description and type hints become the input schema. Verify against the current official docs before coding.
 
 ## Report format
 Branch, files changed, short explanation, what you ran and results, commits, PR link and short PR description, what is unverified, questions.
