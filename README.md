@@ -4,20 +4,20 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S0 (`feature/skeleton`) — FastAPI `/health` endpoint, Next.js frontend calling `/health`, Docker Compose (`db`, `backend`, `frontend`), and GitHub Actions CI.
+- **Current slice:** S1 (`feature/data-model`) — PostgreSQL schema (`clients`, `projects`, `team_members`, `tasks`), Alembic migration, and idempotent seed data.
 
 ## Screenshot
 
-_Pending first deployment._
+_Pending UI slices (S3/S4)._
 
 ## Live URL & Demo Login
 
-- **Live URL:** _Pending deployment (Vercel + Railway)._
-- **Demo login:** _Added in S1/S2._
+- **Live URL:** _S0 deployed on Railway + Vercel (add your live URL here)._
+- **Demo login:** _Added in S2 (`feature/auth`)._
 
 ## Run with Docker
 
-From the repository root (works on a fresh clone with safe local defaults):
+From the repository root (works on a fresh clone with safe local defaults; runs Alembic migrations and loads seed data automatically on backend startup):
 
 ```bash
 docker compose up --build
@@ -26,6 +26,11 @@ docker compose up --build
 Then open:
 - Frontend: http://localhost:3000
 - Backend `/health`: http://localhost:8000/health
+
+## Deployment Notes (Railway)
+
+- Because `seed/` lives at the repository root alongside `backend/`, set the Railway backend service **Root Directory** to `/` (repo root) and **Dockerfile Path** to `backend/Dockerfile`.
+- `backend/Dockerfile` copies both `backend/` and `seed/` and runs `alembic upgrade head && python -m seed.load_seed` before starting Uvicorn on `$PORT`.
 
 ## Environment Variables
 
@@ -37,27 +42,52 @@ Names only (see `.env.example` for local defaults):
 - `DATABASE_URL`
 - `PORT`
 - `FRONTEND_ORIGIN`
+- `SEED_DEMO_PASSWORD`
 - `NEXT_PUBLIC_API_URL`
 
 ## Database Schema
-
-_Planned (tables and migrations will be added in S1):_
 
 ```mermaid
 erDiagram
     clients ||--o{ projects : has
     projects ||--o{ tasks : has
     team_members |o--o{ tasks : owns
+    clients {
+        int id PK
+        text name "unique, case-insensitive"
+        timestamptz created_at
+    }
+    projects {
+        int id PK
+        int client_id FK
+        text name "unique per client, case-insensitive"
+        timestamptz created_at
+    }
+    team_members {
+        int id PK
+        text name
+        text email "unique, case-insensitive"
+        text password_hash
+    }
+    tasks {
+        int id PK
+        int project_id FK
+        int owner_id FK "nullable = unassigned"
+        text title "unique per project, case-insensitive"
+        text status "todo | in_progress | done"
+        date due_date "required"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 ## Run Tests & Lint
 
-### Backend
+### Backend (requires PostgreSQL)
 
 ```bash
-cd backend
-ruff check .
-pytest
+docker compose exec backend ruff check .
+docker compose exec backend pytest
 ```
 
 ### Frontend
