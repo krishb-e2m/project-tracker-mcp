@@ -1,9 +1,9 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; Slice S3 (task board: /clients, /projects, /tasks with IST date rules, Clients & Board screens) implemented.
+Status: S2 deployed; S3 task board and S4 create forms are implemented on `feature/create-forms`.
 
 ## 1. What I built (2-3 lines)
-Planned: a web app and an MCP server for tracking clients, projects and tasks, so an account manager can check and update task status from the browser or by asking Claude.
+The web app can list clients and tasks and create clients, projects, and tasks. The MCP server and Claude workflow remain planned.
 
 ## 2. Why this approach
 Planned approach:
@@ -22,8 +22,8 @@ Considered and not picked:
 Screens:
 
 1. **Login**: email and password.
-2. **Clients**: list of clients, create client.
-3. **Board**: task table for one client or all clients; filters All, Overdue, Due this week; create project and create task forms. "All clients" is there so demo step 2 can be compared on one screen.
+2. **Clients**: list of clients and a create-client form.
+3. **Board**: task table for one client or all clients; filters All, Overdue, Due this week; create-project and create-task forms. On "All clients", the project form asks which client to use. "All clients" is there so demo step 2 can be compared on one screen.
 
 Every screen has loading, empty and error states and works on a phone.
 
@@ -83,8 +83,8 @@ Planned.
 ## 5. How I handled messy input
 Planned.
 
-- **Missing fields:** rejected with a message naming the field. Owner is optional.
-- **Duplicates:** unique constraints on client name, project name per client, task title per project, and member email.
+- **Missing fields:** create requests reject blank or over-200-character text with a message naming the field. Owner is optional.
+- **Duplicates:** case-insensitive database constraints protect client names, project names per client, and task titles per project; conflicts return HTTP 409, including concurrent creates. Member email is also unique.
 - **Unknown client or owner:** clear error with valid names; nothing is created.
 - **Bad files:** not applicable, as the project has no file upload.
 - **Timeouts:** the MCP server waits 10 seconds, then returns a readable error. Writes are not retried automatically.

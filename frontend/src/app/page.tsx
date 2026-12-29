@@ -4,11 +4,18 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
   clearStoredToken,
   ClientItem,
+  createClient,
+  createProject,
+  createTask,
   DueFilter,
   fetchClients,
+  fetchProjects,
   fetchTasks,
+  fetchTeamMembers,
   getStoredToken,
   login,
+  ProjectItem,
+  TeamMemberItem,
   TaskListResponse,
   UnauthorizedError,
 } from "@/lib/api";
@@ -33,12 +40,31 @@ export default function HomePage() {
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [clientsLoading, setClientsLoading] = useState<boolean>(false);
   const [clientsError, setClientsError] = useState<string | null>(null);
+  const [newClientName, setNewClientName] = useState<string>("");
+  const [creatingClient, setCreatingClient] = useState<boolean>(false);
+  const [createClientError, setCreateClientError] = useState<string | null>(null);
 
   const [selectedClient, setSelectedClient] = useState<string>("");
   const [dueFilter, setDueFilter] = useState<DueFilter>("all");
   const [taskData, setTaskData] = useState<TaskListResponse | null>(null);
   const [tasksLoading, setTasksLoading] = useState<boolean>(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
+
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([]);
+  const [optionsLoading, setOptionsLoading] = useState<boolean>(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [newProjectClient, setNewProjectClient] = useState<string>("");
+  const [newProjectName, setNewProjectName] = useState<string>("");
+  const [creatingProject, setCreatingProject] = useState<boolean>(false);
+  const [createProjectError, setCreateProjectError] = useState<string | null>(null);
+  const [newTaskProjectId, setNewTaskProjectId] = useState<string>("");
+  const [newTaskTitle, setNewTaskTitle] = useState<string>("");
+  const [newTaskDueDate, setNewTaskDueDate] = useState<string>("");
+  const [newTaskOwner, setNewTaskOwner] = useState<string>("");
+  const [newTaskStatus, setNewTaskStatus] = useState<"todo" | "in_progress" | "done">("todo");
+  const [creatingTask, setCreatingTask] = useState<boolean>(false);
+  const [createTaskError, setCreateTaskError] = useState<string | null>(null);
 
   const handleUnauthorized = useCallback((message: string) => {
     clearStoredToken();
@@ -90,6 +116,24 @@ export default function HomePage() {
     [handleUnauthorized]
   );
 
+  const loadBoardOptions = useCallback(async () => {
+    setOptionsLoading(true);
+    setOptionsError(null);
+    try {
+      const [projectList, memberList] = await Promise.all([fetchProjects(), fetchTeamMembers()]);
+      setProjects(projectList);
+      setTeamMembers(memberList);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized(err.message);
+      } else {
+        setOptionsError(err instanceof Error ? err.message : "Failed to load form options");
+      }
+    } finally {
+      setOptionsLoading(false);
+    }
+  }, [handleUnauthorized]);
+
   useEffect(() => {
     const token = getStoredToken();
     const check = token
@@ -120,6 +164,12 @@ export default function HomePage() {
     void run;
   }, [authenticated, screen, selectedClient, dueFilter, loadTasks]);
 
+  useEffect(() => {
+    if (!authenticated || screen !== "board") return;
+    const run = Promise.resolve().then(() => loadBoardOptions());
+    void run;
+  }, [authenticated, screen, loadBoardOptions]);
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
@@ -149,8 +199,68 @@ export default function HomePage() {
 
   function openBoard(clientName: string) {
     setSelectedClient(clientName);
+    setNewProjectClient(clientName);
+    setNewTaskProjectId("");
     setScreen("board");
   }
+
+  async function handleCreateClient(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreatingClient(true);
+    setCreateClientError(null);
+    try {
+      await createClient(newClientName);
+      setNewClientName("");
+      await loadClients();
+    } catch (err) {
+      setCreateClientError(err instanceof Error ? err.message : "Failed to create client");
+    } finally {
+      setCreatingClient(false);
+    }
+  }
+
+  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreatingProject(true);
+    setCreateProjectError(null);
+    try {
+      await createProject(selectedClient || newProjectClient, newProjectName);
+      setNewProjectName("");
+      await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter)]);
+    } catch (err) {
+      setCreateProjectError(err instanceof Error ? err.message : "Failed to create project");
+    } finally {
+      setCreatingProject(false);
+    }
+  }
+
+  async function handleCreateTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreatingTask(true);
+    setCreateTaskError(null);
+    try {
+      await createTask({
+        project_id: Number(newTaskProjectId),
+        title: newTaskTitle,
+        due_date: newTaskDueDate,
+        owner: newTaskOwner || null,
+        status: newTaskStatus,
+      });
+      setNewTaskTitle("");
+      setNewTaskDueDate("");
+      setNewTaskOwner("");
+      setNewTaskStatus("todo");
+      await loadTasks(selectedClient, dueFilter);
+    } catch (err) {
+      setCreateTaskError(err instanceof Error ? err.message : "Failed to create task");
+    } finally {
+      setCreatingTask(false);
+    }
+  }
+
+  const taskProjectOptions = projects.filter(
+    (project) => !selectedClient || project.client === selectedClient
+  );
 
   if (checkingSession) {
     return (
@@ -260,6 +370,31 @@ export default function HomePage() {
               </button>
             </div>
 
+            <section className="create-panel">
+              <h2>Create client</h2>
+              <form className="form-stack" onSubmit={(e) => void handleCreateClient(e)}>
+                <div className="field">
+                  <label htmlFor="new-client-name">Client name</label>
+                  <input
+                    id="new-client-name"
+                    value={newClientName}
+                    onChange={(e) => setNewClientName(e.target.value)}
+                    maxLength={200}
+                    required
+                    disabled={creatingClient}
+                  />
+                </div>
+                {createClientError && (
+                  <div className="status-box status-error" role="alert">
+                    {createClientError}
+                  </div>
+                )}
+                <button type="submit" className="button" disabled={creatingClient}>
+                  {creatingClient ? "Saving..." : "Create client"}
+                </button>
+              </form>
+            </section>
+
             {clientsLoading && <div className="status-box">Loading clients...</div>}
 
             {!clientsLoading && clientsError && (
@@ -308,7 +443,11 @@ export default function HomePage() {
                   id="client-select"
                   className="select"
                   value={selectedClient}
-                  onChange={(e) => setSelectedClient(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedClient(e.target.value);
+                    setNewProjectClient(e.target.value);
+                    setNewTaskProjectId("");
+                  }}
                 >
                   <option value="">All clients</option>
                   {clients.map((c) => (
@@ -339,6 +478,171 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="create-grid">
+              <section className="create-panel">
+                <h2>Create project</h2>
+                <form className="form-stack" onSubmit={(e) => void handleCreateProject(e)}>
+                  {selectedClient ? (
+                    <p className="meta">Client: {selectedClient}</p>
+                  ) : (
+                    <div className="field">
+                      <label htmlFor="new-project-client">Client</label>
+                      <select
+                        id="new-project-client"
+                        className="select"
+                        value={newProjectClient}
+                        onChange={(e) => setNewProjectClient(e.target.value)}
+                        required
+                        disabled={creatingProject}
+                      >
+                        <option value="">Choose a client</option>
+                        {clients.map((client) => (
+                          <option key={client.id} value={client.name}>
+                            {client.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="new-project-name">Project name</label>
+                    <input
+                      id="new-project-name"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      maxLength={200}
+                      required
+                      disabled={creatingProject}
+                    />
+                  </div>
+                  {createProjectError && (
+                    <div className="status-box status-error" role="alert">
+                      {createProjectError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="button"
+                    disabled={creatingProject || optionsLoading}
+                  >
+                    {creatingProject ? "Saving..." : "Create project"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="create-panel">
+                <h2>Create task</h2>
+                {optionsError && (
+                  <div className="status-box status-error" role="alert">
+                    {optionsError}{" "}
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => void loadBoardOptions()}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                <form className="form-stack" onSubmit={(e) => void handleCreateTask(e)}>
+                  <div className="field">
+                    <label htmlFor="new-task-project">Project</label>
+                    <select
+                      id="new-task-project"
+                      className="select"
+                      value={
+                        taskProjectOptions.some(
+                          (project) => String(project.id) === newTaskProjectId
+                        )
+                          ? newTaskProjectId
+                          : ""
+                      }
+                      onChange={(e) => setNewTaskProjectId(e.target.value)}
+                      required
+                      disabled={creatingTask || optionsLoading}
+                    >
+                      <option value="">Choose a project</option>
+                      {taskProjectOptions.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.client} - {project.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-title">Task title</label>
+                    <input
+                      id="new-task-title"
+                      value={newTaskTitle}
+                      onChange={(e) => setNewTaskTitle(e.target.value)}
+                      maxLength={200}
+                      required
+                      disabled={creatingTask}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-due-date">Due date</label>
+                    <input
+                      id="new-task-due-date"
+                      type="date"
+                      value={newTaskDueDate}
+                      onChange={(e) => setNewTaskDueDate(e.target.value)}
+                      required
+                      disabled={creatingTask}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-owner">Owner (optional)</label>
+                    <select
+                      id="new-task-owner"
+                      className="select"
+                      value={newTaskOwner}
+                      onChange={(e) => setNewTaskOwner(e.target.value)}
+                      disabled={creatingTask || optionsLoading}
+                    >
+                      <option value="">Unassigned</option>
+                      {teamMembers.map((member) => (
+                        <option key={member.id} value={member.name}>
+                          {member.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-task-status">Status</label>
+                    <select
+                      id="new-task-status"
+                      className="select"
+                      value={newTaskStatus}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        if (value === "todo" || value === "in_progress" || value === "done") {
+                          setNewTaskStatus(value);
+                        }
+                      }}
+                      disabled={creatingTask}
+                    >
+                      <option value="todo">To do</option>
+                      <option value="in_progress">In progress</option>
+                      <option value="done">Done</option>
+                    </select>
+                  </div>
+                  {createTaskError && (
+                    <div className="status-box status-error" role="alert">
+                      {createTaskError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="button"
+                    disabled={creatingTask || optionsLoading || taskProjectOptions.length === 0}
+                  >
+                    {creatingTask ? "Saving..." : "Create task"}
+                  </button>
+                </form>
+              </section>
             </div>
 
             {tasksLoading && <div className="status-box">Loading tasks...</div>}

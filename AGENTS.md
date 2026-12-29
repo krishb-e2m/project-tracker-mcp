@@ -32,8 +32,8 @@ Checks: docker compose up -d --build; docker compose exec -T backend ruff check 
 
 ## Status
 Done and live: S0 skeleton, S1 data model and seed, S2 auth, S3 board (GET /clients, /projects, /tasks in tracker_service.py).
+Done on feature/create-forms: S4 create forms (POST /clients, /projects, /tasks with validation, duplicate handling, and refresh after creation).
 Remaining:
-S4 feature/create-forms
 S5 feature/mcp-read: mcp service; list_projects(client_name?), get_overdue_tasks(client_name?), search_tasks(query?, client_name?, owner_name?, status?, due?)
 S6 feature/mcp-write: create_task(project_id, title, due_date, owner_name?), update_task_status(task_id, status), update_task_due_date(task_id, due_date), plus PATCH /tasks/{id}/status and /tasks/{id}/due-date
 S7 feature/release: phone check, README (screenshot, schema diagram, live URL, login, env names, tests), gap check against Parts C and H

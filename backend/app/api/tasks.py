@@ -7,9 +7,22 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthPrincipal, get_db, require_auth
 from app.services import tracker_service
-from app.services.tracker_service import UnknownEntityError
+from app.services.tracker_service import (
+    DuplicateEntityError,
+    InvalidInputError,
+    UnknownEntityError,
+    UnknownProjectError,
+)
 
 router = APIRouter(tags=["tasks"])
+
+
+class TaskCreate(BaseModel):
+    project_id: int
+    title: str
+    due_date: date
+    owner: str | None = None
+    status: Literal["todo", "in_progress", "done"] = "todo"
 
 
 class TaskOut(BaseModel):
@@ -28,6 +41,45 @@ class TaskListResponse(BaseModel):
     counts_per_client: dict[str, int]
     truncated: bool
     today: date
+
+
+@router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
+def post_task(
+    body: TaskCreate,
+    _: AuthPrincipal = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TaskOut:
+    """Create a task for an existing project."""
+    try:
+        task = tracker_service.create_task(
+            db,
+            project_id=body.project_id,
+            title=body.title,
+            due_date=body.due_date,
+            owner_name=body.owner,
+            status=body.status,
+        )
+    except InvalidInputError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except UnknownEntityError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except UnknownProjectError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DuplicateEntityError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    return TaskOut(
+        id=task.id,
+        title=task.title,
+        status=task.status,
+        due_date=task.due_date,
+        client=task.project.client.name,
+        project=task.project.name,
+        owner=task.owner.name if task.owner else None,
+    )
 
 
 @router.get("/tasks", response_model=TaskListResponse)
