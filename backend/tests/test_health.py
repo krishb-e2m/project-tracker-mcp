@@ -12,12 +12,6 @@ def test_health_returns_ok() -> None:
     assert response.json() == {"status": "ok", "service": "project-tracker-api"}
 
 
-def test_root_returns_hello_message() -> None:
-    response = client.get("/")
-    assert response.status_code == 200
-    assert response.json() == {"message": "Project Tracker API"}
-
-
 def test_normalize_database_url_converts_railway_scheme() -> None:
     assert (
         normalize_database_url("postgresql://user:pass@host:5432/db")

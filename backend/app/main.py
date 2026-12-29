@@ -21,10 +21,6 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
 
-    @app.get("/")
-    def root() -> dict[str, str]:
-        return {"message": "Project Tracker API"}
-
     return app
 
 
