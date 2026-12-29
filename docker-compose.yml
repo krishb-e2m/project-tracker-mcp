@@ -33,6 +33,17 @@ services:
       db:
         condition: service_healthy
 
+  mcp:
+    build:
+      context: ./mcp-server
+    environment:
+      API_BASE_URL: ${API_BASE_URL:-http://backend:8000}
+      MCP_API_KEY: ${MCP_API_KEY:-dev-mcp-api-key-change-in-prod}
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      - backend
+
   frontend:
     build:
       context: ./frontend

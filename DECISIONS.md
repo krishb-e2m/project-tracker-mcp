@@ -1,9 +1,9 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; S3 task board and S4 create forms are implemented on `feature/create-forms`.
+Status: S2 deployed; S3 task board and S4 create forms are merged. S5 read-only MCP tools are implemented on `feature/mcp-read`.
 
 ## 1. What I built (2-3 lines)
-The web app can list clients and tasks and create clients, projects, and tasks. The MCP server and Claude workflow remain planned.
+The web app can list and create clients, projects, and tasks. The MCP server exposes three read-only tools through the backend REST API; write tools remain planned for S6.
 
 ## 2. Why this approach
 Planned approach:
@@ -11,7 +11,7 @@ Planned approach:
 - Next.js (TypeScript) frontend, FastAPI backend, PostgreSQL, Alembic migrations.
 - One service layer in the backend holds all rules (overdue, due this week, name lookup). The web app and Claude both go through it, so their answers match.
 - The MCP server is a small Python service (official `mcp` SDK 2.x) that calls the backend REST API. It has no database credentials, so it cannot touch the database directly.
-- The compose service serves Streamable HTTP on localhost. Claude Desktop starts the same code over stdio with `docker compose exec`. The MCP server is not deployed.
+- Docker Compose serves Streamable HTTP on localhost. Claude Desktop starts the same code over stdio with `docker compose exec`. The MCP server is not deployed.
 
 Considered and not picked:
 
@@ -73,30 +73,29 @@ erDiagram
 Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. The loader is safe to run twice.
 
 ## 4. Where AI is used and how
-Planned.
-
-- **Claude (in Claude Desktop)** understands the question, picks a tool, fills its inputs (for example turns "Friday" into a date) and words the answer.
-- **Plain code** does all filtering, counting, date rules, name lookup and database writes.
-- **Checks:** every tool input is validated by its JSON schema and again by the backend. Unknown names return an error listing valid ones. Tools return small results with totals calculated in code.
+- S5 is implemented locally. Claude Desktop chooses among three read-only MCP tools and words the answer; the MCP server calls the REST API, and backend code applies filters and calculates counts and IST dates.
+- **Tools:** `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools remain planned.
+- **Plain code** does all filtering, counting, date rules, and name lookup.
+- **Checks:** the SDK generates typed input schemas. Unknown names return an error listing valid names. Tools return small structured results with totals calculated in code.
 - The backend makes no AI calls.
 
 ## 5. How I handled messy input
-Planned.
 
 - **Missing fields:** create requests reject blank or over-200-character text with a message naming the field. Owner is optional.
 - **Duplicates:** case-insensitive database constraints protect client names, project names per client, and task titles per project; conflicts return HTTP 409, including concurrent creates. Member email is also unique.
 - **Unknown client or owner:** clear error with valid names; nothing is created.
 - **Bad files:** not applicable, as the project has no file upload.
-- **Timeouts:** the MCP server waits 10 seconds, then returns a readable error. Writes are not retried automatically.
+- **Timeouts:** MCP REST calls wait 10 seconds, then return a readable error. The read-only tools do not retry requests.
 
 ## 6. Architecture and deployment
-Planned.
 
-- Docker Compose services: `frontend`, `backend`, `db` (plus `mcp` in S5). `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
+- Docker Compose services: `frontend`, `backend`, `db`, and `mcp`. `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
 - Vercel: frontend. Railway: backend and PostgreSQL.
 - The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
+- S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools remain planned.
 - Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.
 - Added to the common repo structure: `mcp-server/` with its own Dockerfile.
+- The MCP HTTP endpoint is bound to localhost. Claude Desktop launches the same server code over stdio; the Inspector connects over Streamable HTTP.
 
 ## 7. Cost and limits
 Estimate, not measured.
