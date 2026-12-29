@@ -137,6 +137,9 @@ def seed_data(db: Session, demo_password: str | None = None) -> dict[str, int]:
             existing = TeamMember(name=name, email=email, password_hash=hash_password(password))
             db.add(existing)
             db.flush()
+        elif not bcrypt.checkpw(password.encode("utf-8"), existing.password_hash.encode("utf-8")):
+            existing.password_hash = hash_password(password)
+            db.flush()
         members_by_email[email.lower()] = existing
 
     projects_by_key: dict[tuple[str, str], Project] = {}
