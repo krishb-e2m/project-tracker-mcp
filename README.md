@@ -8,7 +8,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Screenshot
 
-Please capture the signed-in **Board** with **All clients** selected, showing the filters, task count, and several task rows at desktop width. Save it as `images/board.png`; do not include browser developer tools or credentials.
+![Project tracker board showing tasks across all clients](images/board.png)
 
 ## Live URL & Demo Login
 
