@@ -4,16 +4,16 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S6 (`feature/mcp-write`) — Adds MCP task creation and task status/due-date updates through the protected REST API. S5 read tools, the S3 board, and S4 create forms remain available.
+- **Current slice:** S7 (`feature/release`) — Release documentation, phone-width review, and a fresh-clone run check. S5/S6 MCP tools, the S3 board, and S4 create forms remain available.
 
 ## Screenshot
 
-_Pending final UI screenshot (S7)._
+Please capture the signed-in **Board** with **All clients** selected, showing the filters, task count, and several task rows at desktop width. Save it as `docs/project-tracker-board.png`; do not include browser developer tools or credentials.
 
 ## Live URL & Demo Login
 
-- **Live URL:** _S0/S1 deployed on Railway + Vercel (add your live URL here)._
-- **Demo login:** Email `aarav@e2m.example`. Locally the password defaults to `SEED_DEMO_PASSWORD` in `.env.example`; the production password is shared privately.
+- **Live URL:** [https://project-tracker-mcp.vercel.app](https://project-tracker-mcp.vercel.app) (Vercel frontend; sign-in page checked).
+- **Demo login:** Email `aarav@e2m.example`. Request the production password privately from the project owner; it is not stored in this repository. For local development, the seed password defaults to `SEED_DEMO_PASSWORD` in `.env.example`.
 
 ## Run with Docker
 
@@ -81,6 +81,34 @@ Start the services with `docker compose up -d --build`, then add this entry to `
 
 Fully quit and reopen Claude Desktop after saving the configuration.
 
+To use the local MCP server with the Railway backend instead of the local API, start the Compose services with `docker compose up -d --build mcp`. Replace the two placeholders below with the Railway backend URL and API key from the project owner. Keep the production key in the local Claude Desktop config only; do not commit it or put it in this README.
+
+```json
+{
+  "mcpServers": {
+    "project-tracker": {
+      "command": "docker",
+      "args": [
+        "compose",
+        "--project-directory",
+        "C:\\path\\to\\project-tracker",
+        "exec",
+        "-T",
+        "-e",
+        "API_BASE_URL=https://<your-railway-backend-host>",
+        "-e",
+        "MCP_API_KEY=<your-mcp-api-key>",
+        "mcp",
+        "python",
+        "server.py"
+      ]
+    }
+  }
+}
+```
+
+The `exec -e` values override the MCP container's local defaults for this Claude Desktop process. Fully quit and reopen Claude Desktop after saving the configuration.
+
 ### MCP Inspector
 
 1. Start the services: `docker compose up -d --build`.
@@ -135,16 +163,16 @@ erDiagram
 ### Backend (requires PostgreSQL)
 
 ```bash
-docker compose exec backend ruff check .
-docker compose exec backend pytest
+docker compose exec -T backend ruff check .
+docker compose exec -T backend pytest
 ```
 
 ### Frontend
 
 ```bash
 cd frontend
-npm run lint
-npm run build
+npm.cmd run lint
+npm.cmd run build
 ```
 
 ### MCP server

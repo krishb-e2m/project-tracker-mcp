@@ -1,12 +1,12 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; S3 task board, S4 create forms, and S5 read-only MCP tools are merged. S6 MCP task creation and updates are implemented on `feature/mcp-write`.
+Status: S2 deployed; S3 task board, S4 create forms, S5 read-only MCP tools, and S6 MCP writes are merged. S7 release checks are in progress on `feature/release`.
 
 ## 1. What I built (2-3 lines)
 The web app can list and create clients, projects, and tasks. Six MCP tools call the backend REST API: three read tools, task creation, and task status and due-date updates.
 
 ## 2. Why this approach
-Planned approach:
+Chosen approach:
 
 - Next.js (TypeScript) frontend, FastAPI backend, PostgreSQL, Alembic migrations.
 - One service layer in the backend holds all rules (overdue, due this week, name lookup). The web app and Claude both go through it, so their answers match.
@@ -91,6 +91,7 @@ Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day t
 
 - Docker Compose services: `frontend`, `backend`, `db`, and `mcp`. `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
 - Vercel: frontend. Railway: backend and PostgreSQL.
+- Live frontend: https://project-tracker-mcp.vercel.app. The sign-in page loaded during the S7 review; production credentials are shared privately.
 - The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
 - S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools: `create_task`, `update_task_status`, and `update_task_due_date`; they call `POST /tasks` and the two protected task PATCH endpoints. MCP remains local and is not deployed.
 - Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.
@@ -110,7 +111,7 @@ Skipped (stretch goals or not required): remote MCP, weekly summary prompt, edit
 What I'd add next: change task status from the web app.
 
 ## 9. Demo steps and what happened in each
-Not run yet.
+The project owner reports that the S6 tools were tested in Claude Desktop. The complete four-step demo has not been rehearsed or recorded in this S7 pass; no additional demo results are claimed.
 
 1. Show the board in the web app.
 2. Ask Claude "What's overdue across all clients?" and compare with the board.
