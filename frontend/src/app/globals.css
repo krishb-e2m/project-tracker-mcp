@@ -6,6 +6,8 @@
   --border: #e2e8f0;
   --ok-bg: #dcfce7;
   --ok-text: #166534;
+  --warn-bg: #fef3c7;
+  --warn-text: #92400e;
   --err-bg: #fee2e2;
   --err-text: #991b1b;
   --accent: #2563eb;
@@ -27,16 +29,20 @@ body {
 }
 
 .container {
-  max-width: 720px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: 1.5rem 1rem;
+  padding: 1.25rem 1rem;
+}
+
+.container-narrow {
+  max-width: 480px;
 }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 1.5rem;
+  padding: 1.25rem;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -49,19 +55,27 @@ body {
   margin-bottom: 1rem;
 }
 
+.nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
 h1 {
   margin: 0 0 0.25rem;
-  font-size: 1.5rem;
+  font-size: 1.4rem;
 }
 
 h2 {
-  margin: 1.25rem 0 0.5rem;
-  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
 }
 
 .subtitle {
-  margin: 0 0 1.25rem;
+  margin: 0 0 1rem;
   color: var(--muted);
+  font-size: 0.95rem;
 }
 
 .form-stack {
@@ -81,15 +95,37 @@ h2 {
   font-weight: 600;
 }
 
-.field input {
+.field input,
+.select {
   width: 100%;
   min-height: 44px;
-  padding: 0.6rem 0.75rem;
+  padding: 0.55rem 0.75rem;
   font-size: 1rem;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #ffffff;
   color: var(--text);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.toolbar .select {
+  width: auto;
+  min-width: 180px;
 }
 
 .status-box {
@@ -99,10 +135,10 @@ h2 {
   margin-bottom: 1rem;
 }
 
-.status-ok {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  border-color: #bbf7d0;
+.status-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: #fde68a;
 }
 
 .status-error {
@@ -120,7 +156,7 @@ h2 {
   color: #ffffff;
   border: none;
   border-radius: 8px;
-  padding: 0.6rem 1rem;
+  padding: 0.55rem 1rem;
   font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
@@ -140,42 +176,120 @@ h2 {
   background: #f1f5f9;
 }
 
+.button-active {
+  background: #eff6ff;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
 .button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
-.member-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.client-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.client-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 76px;
+  padding: 1rem;
+  text-align: left;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.client-card:hover {
+  border-color: var(--accent);
+  background: #f8fafc;
+}
+
+.client-card-hint {
+  font-size: 0.85rem;
+  color: var(--accent);
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
-  overflow: hidden;
 }
 
-.member-item {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.25rem 0.75rem;
-  padding: 0.75rem 1rem;
+.task-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 680px;
+  font-size: 0.92rem;
+}
+
+.task-table th,
+.task-table td {
+  text-align: left;
+  padding: 0.7rem 0.85rem;
   border-bottom: 1px solid var(--border);
+  vertical-align: top;
 }
 
-.member-item:last-child {
+.task-table th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.task-table tr:last-child td {
   border-bottom: none;
 }
 
-.member-email {
-  color: var(--muted);
-  font-size: 0.9rem;
-  word-break: break-all;
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-todo {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.badge-in_progress {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.badge-done {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.overdue-date {
+  color: var(--err-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.due-date {
+  white-space: nowrap;
 }
 
 .meta {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
   font-size: 0.875rem;
   color: var(--muted);
-  word-break: break-all;
+  word-break: break-word;
 }
