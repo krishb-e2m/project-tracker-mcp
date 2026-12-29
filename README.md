@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S1 (`feature/data-model`) — PostgreSQL schema (`clients`, `projects`, `team_members`, `tasks`), Alembic migration, and idempotent seed data.
+- **Current slice:** S2 (`feature/auth`) — JWT login (`POST /auth/login`), reusable JWT / `X-API-Key` auth dependency, `GET /team-members`, production secret startup checks, and frontend login/session handling.
 
 ## Screenshot
 
@@ -12,8 +12,8 @@ _Pending UI slices (S3/S4)._
 
 ## Live URL & Demo Login
 
-- **Live URL:** _S0 deployed on Railway + Vercel (add your live URL here)._
-- **Demo login:** _Added in S2 (`feature/auth`)._
+- **Live URL:** _S0/S1 deployed on Railway + Vercel (add your live URL here)._
+- **Demo login:** Email `aarav@e2m.example`. Locally the password defaults to `SEED_DEMO_PASSWORD` in `.env.example`; the production password is shared privately.
 
 ## Run with Docker
 
@@ -43,6 +43,9 @@ Names only (see `.env.example` for local defaults):
 - `PORT`
 - `FRONTEND_ORIGIN`
 - `SEED_DEMO_PASSWORD`
+- `JWT_SECRET`
+- `JWT_EXPIRE_MINUTES`
+- `MCP_API_KEY`
 - `NEXT_PUBLIC_API_URL`
 
 ## Database Schema
