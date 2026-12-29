@@ -23,6 +23,10 @@ class UnknownProjectError(LookupError):
     """Raised when a project id does not match any record."""
 
 
+class UnknownTaskError(LookupError):
+    """Raised when a task id does not match any record."""
+
+
 class DuplicateEntityError(ValueError):
     """Raised when a create request violates a case-insensitive unique constraint."""
 
@@ -114,6 +118,43 @@ def create_task(
     )
     db.refresh(task)
     return task
+
+
+def update_task_status(db: Session, task_id: int, status: str) -> dict:
+    """Update a task's status and return its previous and current values."""
+    if status not in {"todo", "in_progress", "done"}:
+        raise InvalidInputError("status must be todo, in_progress, or done")
+
+    task = db.get(Task, task_id)
+    if task is None:
+        raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+
+    old_status = task.status
+    task.status = status
+    db.commit()
+    db.refresh(task)
+    return {
+        "task_id": task.id,
+        "old_status": old_status,
+        "new_status": task.status,
+    }
+
+
+def update_task_due_date(db: Session, task_id: int, due_date: date) -> dict:
+    """Update a task's due date and return its previous and current values."""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+
+    old_due_date = task.due_date
+    task.due_date = due_date
+    db.commit()
+    db.refresh(task)
+    return {
+        "task_id": task.id,
+        "old_due_date": old_due_date,
+        "new_due_date": task.due_date,
+    }
 
 
 def get_week_bounds(today: date) -> tuple[date, date]:

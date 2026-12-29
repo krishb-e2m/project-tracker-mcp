@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S5 (`feature/mcp-read`) — An MCP server with `list_projects`, `get_overdue_tasks`, and `search_tasks`; it calls the protected REST API and never accesses the database. The S3 board and S4 create forms remain available.
+- **Current slice:** S6 (`feature/mcp-write`) — Adds MCP task creation and task status/due-date updates through the protected REST API. S5 read tools, the S3 board, and S4 create forms remain available.
 
 ## Screenshot
 
@@ -49,9 +49,11 @@ Names only (see `.env.example` for local defaults):
 - `API_BASE_URL`
 - `NEXT_PUBLIC_API_URL`
 
-## MCP Read Tools (local)
+## MCP Tools (local)
 
-Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`. The three read-only tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`.
+Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`; it never accesses the database directly.
+
+The read tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`. The write tools are `create_task`, `update_task_status`, and `update_task_due_date`. Updates return the task id and old and new values. These tools use `POST /tasks`, `PATCH /tasks/{id}/status`, and `PATCH /tasks/{id}/due-date`; calls have a 10-second timeout and writes are not retried.
 
 ### Claude Desktop on Windows
 
@@ -90,7 +92,7 @@ Fully quit and reopen Claude Desktop after saving the configuration.
    ```
 
 3. In the Inspector, connect to the server.
-4. Open **Tools** to inspect and call the three read tools.
+4. Open **Tools** to inspect and call the six read and write tools.
 
 ## Database Schema
 

@@ -1,9 +1,9 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; S3 task board and S4 create forms are merged. S5 read-only MCP tools are implemented on `feature/mcp-read`.
+Status: S2 deployed; S3 task board, S4 create forms, and S5 read-only MCP tools are merged. S6 MCP task creation and updates are implemented on `feature/mcp-write`.
 
 ## 1. What I built (2-3 lines)
-The web app can list and create clients, projects, and tasks. The MCP server exposes three read-only tools through the backend REST API; write tools remain planned for S6.
+The web app can list and create clients, projects, and tasks. Six MCP tools call the backend REST API: three read tools, task creation, and task status and due-date updates.
 
 ## 2. Why this approach
 Planned approach:
@@ -28,7 +28,7 @@ Screens:
 Every screen has loading, empty and error states and works on a phone.
 
 ## 3. Data model
-Planned.
+Implemented.
 
 ```mermaid
 erDiagram
@@ -73,8 +73,8 @@ erDiagram
 Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. The loader is safe to run twice.
 
 ## 4. Where AI is used and how
-- S5 is implemented locally. Claude Desktop chooses among three read-only MCP tools and words the answer; the MCP server calls the REST API, and backend code applies filters and calculates counts and IST dates.
-- **Tools:** `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools remain planned.
+- S5 and S6 are implemented locally. Claude Desktop chooses among six MCP tools; the MCP server calls the REST API, and backend code applies filters, calculates counts and IST dates, and updates tasks.
+- **Tools:** `list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`. The update tools return old and new values.
 - **Plain code** does all filtering, counting, date rules, and name lookup.
 - **Checks:** the SDK generates typed input schemas. Unknown names return an error listing valid names. Tools return small structured results with totals calculated in code.
 - The backend makes no AI calls.
@@ -85,14 +85,14 @@ Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day t
 - **Duplicates:** case-insensitive database constraints protect client names, project names per client, and task titles per project; conflicts return HTTP 409, including concurrent creates. Member email is also unique.
 - **Unknown client or owner:** clear error with valid names; nothing is created.
 - **Bad files:** not applicable, as the project has no file upload.
-- **Timeouts:** MCP REST calls wait 10 seconds, then return a readable error. The read-only tools do not retry requests.
+- **Timeouts:** MCP REST calls wait 10 seconds, then return a readable error. Requests are not retried, including writes.
 
 ## 6. Architecture and deployment
 
 - Docker Compose services: `frontend`, `backend`, `db`, and `mcp`. `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
 - Vercel: frontend. Railway: backend and PostgreSQL.
 - The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
-- S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools remain planned.
+- S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools: `create_task`, `update_task_status`, and `update_task_due_date`; they call `POST /tasks` and the two protected task PATCH endpoints. MCP remains local and is not deployed.
 - Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.
 - Added to the common repo structure: `mcp-server/` with its own Dockerfile.
 - The MCP HTTP endpoint is bound to localhost. Claude Desktop launches the same server code over stdio; the Inspector connects over Streamable HTTP.
