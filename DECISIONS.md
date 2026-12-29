@@ -1,9 +1,10 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; S3 task board, S4 create forms, S5 read-only MCP tools, and S6 MCP writes are merged. S7 release checks are in progress on `feature/release`.
+Status: S2 deployed; S3 task board, S4 create forms, S5 read-only MCP tools, S6 MCP writes, and S7 release checks are merged. The 29 December 2026 demo rehearsal is recorded in section 9.
 
 ## 1. What I built (2-3 lines)
-The web app can list and create clients, projects, and tasks. Six MCP tools call the backend REST API: three read tools, task creation, and task status and due-date updates.
+The web app lists and creates clients, projects, and tasks. Six MCP tools query projects and tasks and create or update tasks through the backend REST API.
+The 29 December 2026 rehearsal confirmed the overdue count against the live board, a task status change after refresh, and all six tools in MCP Inspector.
 
 ## 2. Why this approach
 Chosen approach:
@@ -111,9 +112,11 @@ Skipped (stretch goals or not required): remote MCP, weekly summary prompt, edit
 What I'd add next: change task status from the web app.
 
 ## 9. Demo steps and what happened in each
-The project owner reports that the S6 tools were tested in Claude Desktop. The complete four-step demo has not been rehearsed or recorded in this S7 pass; no additional demo results are claimed.
+Rehearsed on 29 December 2026.
 
-1. Show the board in the web app.
-2. Ask Claude "What's overdue across all clients?" and compare with the board.
-3. Ask Claude to mark a task done, then refresh the web app.
-4. Show MCP Inspector listing the tools.
+1. **Board:** Shown on the live web app.
+2. **Overdue:** Asked Claude, "What's overdue across all clients?" Claude answered 15, matching the board's Overdue total.
+3. **Mark a task done:** Claude marked #21, "Test license upload on Android" (Northwind Logistics), done; the live board showed it after a refresh.
+4. **MCP Inspector:** The local Compose service over Streamable HTTP listed all six tools.
+
+Extra: Asked Claude, "Move the homepage task to Friday." Claude moved #1 from 26 December 2026 to 1 January 2027.

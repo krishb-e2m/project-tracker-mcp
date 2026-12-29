@@ -35,8 +35,8 @@ Done and live: S0 skeleton, S1 data model and seed, S2 auth, S3 board (GET /clie
 Done and merged: S4 create forms (POST /clients, /projects, /tasks with validation, duplicate handling, and refresh after creation).
 Done and merged: S5 read-only MCP server with list_projects, get_overdue_tasks, and search_tasks, all calling the protected REST API.
 Done and merged: S6 adds create_task, update_task_status, and update_task_due_date MCP tools through the protected REST API, plus task status and due-date PATCH endpoints. The project owner tested S6 in Claude Desktop.
-In progress on feature/release: S7 phone-width review and release documentation. The screenshot is to be captured by the project owner; final demo rehearsal remains open.
-At S7 start, the latest main CI run passed frontend and MCP jobs but failed backend Ruff import-order checks; backend tests were skipped. Local S7 checks pass.
+Done and merged: S7 phone-width review, release documentation, screenshot, and CI fix. The project owner rehearsed the demo on 29 December 2026; results are recorded in DECISIONS.md section 9.
+All three GitHub Actions jobs passed on feature/release.
 
 ## MCP design (S5, S6)
 Calls the REST API only (API_BASE_URL, MCP_API_KEY), never the database. 10s timeout, readable errors, no automatic retry on writes, small structured results. Descriptions say when to use each tool and what it returns; search asks the user when several tasks match. The compose service runs Streamable HTTP published on 127.0.0.1; Claude Desktop uses stdio from the same code via "docker compose exec -T mcp python server.py". Never print to stdout in stdio mode. MCP is not deployed.
