@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres:postgres@db:5432/project_tracker"
     frontend_origin: str = "http://localhost:3000"
     port: int = 8000
+    seed_demo_password: str = "demo-password-local"
 
     @property
     def sqlalchemy_database_url(self) -> str:

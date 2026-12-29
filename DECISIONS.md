@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: plan approved. Slice S0 (skeleton) verified locally in Docker; GitHub remote and deployment pending.
+Status: S0 deployed; Slice S1 (data model, Alembic migration, idempotent seed) implemented.
 
 ## 1. What I built (2-3 lines)
 Planned: a web app and an MCP server for tracking clients, projects and tasks, so an account manager can check and update task status from the browser or by asking Claude.
@@ -92,7 +92,7 @@ Planned.
 ## 6. Architecture and deployment
 Planned.
 
-- Docker Compose services: `frontend`, `backend`, `db`, `mcp`. Migrations and seed run when the backend starts.
+- Docker Compose services: `frontend`, `backend`, `db` (plus `mcp` in S5). `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
 - Vercel: frontend. Railway: backend and PostgreSQL.
 - The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
 - Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.

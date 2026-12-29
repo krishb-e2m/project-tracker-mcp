@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+docs
+node_modules
+**/node_modules
+frontend/.next
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+*.pyc

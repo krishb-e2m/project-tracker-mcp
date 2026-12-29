@@ -17,11 +17,13 @@ services:
 
   backend:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://postgres:postgres@db:5432/project_tracker}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       PORT: ${PORT:-8000}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-demo-password-local}
     ports:
       - "8000:8000"
     depends_on:
