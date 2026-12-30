@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal
+from app.models import TeamMember
 from app.services.auth_service import decode_access_token
 
 
@@ -19,6 +20,7 @@ class AuthPrincipal:
     kind: Literal["user", "mcp"]
     member_id: int | None = None
     email: str | None = None
+    role: Literal["admin", "member"] | None = None
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -28,6 +30,7 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def require_auth(
+    db: Session = Depends(get_db),
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> AuthPrincipal:
@@ -57,12 +60,37 @@ def require_auth(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired token",
             ) from exc
-        return AuthPrincipal(kind="user", member_id=member_id, email=payload.get("email"))
+        member = db.get(TeamMember, member_id)
+        if member is None or not member.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Inactive or unknown team member",
+            )
+        return AuthPrincipal(
+            kind="user",
+            member_id=member.id,
+            email=member.email,
+            role=member.role,
+        )
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Not authenticated",
     )
+
+
+def require_admin(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
+    """Allow the API key and admin users, rejecting regular members."""
+    if principal.kind == "mcp" or principal.role == "admin":
+        return principal
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+
+
+def require_admin_user(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
+    """Allow only an admin authenticated by a team-member JWT."""
+    if principal.kind == "user" and principal.role == "admin":
+        return principal
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin user access required")
 
 
 AuthDep = Depends(require_auth)

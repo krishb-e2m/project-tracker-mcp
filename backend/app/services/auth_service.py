@@ -9,6 +9,11 @@ from app.config import Settings
 from app.models import TeamMember
 
 
+def hash_password(plain_password: str) -> str:
+    """Hash a plaintext password using bcrypt."""
+    return bcrypt.hashpw(plain_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
 def verify_password(plain_password: str, password_hash: str) -> bool:
     """Verify a plaintext password against a stored bcrypt hash."""
     return bcrypt.checkpw(plain_password.encode("utf-8"), password_hash.encode("utf-8"))
@@ -40,6 +45,8 @@ def authenticate_member(db: Session, email: str, password: str) -> TeamMember | 
         select(TeamMember).where(func.lower(TeamMember.email) == normalized_email)
     )
     if member is None:
+        return None
+    if not member.is_active:
         return None
     if not verify_password(password, member.password_hash):
         return None

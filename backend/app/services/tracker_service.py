@@ -27,6 +27,14 @@ class UnknownTaskError(LookupError):
     """Raised when a task id does not match any record."""
 
 
+class UnknownClientError(LookupError):
+    """Raised when a client id does not match any record."""
+
+
+class ForbiddenTaskError(PermissionError):
+    """Raised when a member attempts to update a task owned by someone else."""
+
+
 class DuplicateEntityError(ValueError):
     """Raised when a create request violates a case-insensitive unique constraint."""
 
@@ -100,7 +108,7 @@ def create_task(
 
     owner_id = None
     if owner_name is not None:
-        owner = _resolve_owner(db, _clean_text(owner_name, "owner"))
+        owner = _resolve_owner(db, _clean_text(owner_name, "owner"), active_only=True)
         owner_id = owner.id
 
     task = Task(
@@ -120,7 +128,9 @@ def create_task(
     return task
 
 
-def update_task_status(db: Session, task_id: int, status: str) -> dict:
+def update_task_status(
+    db: Session, task_id: int, status: str, member_id: int | None = None
+) -> dict:
     """Update a task's status and return its previous and current values."""
     if status not in {"todo", "in_progress", "done"}:
         raise InvalidInputError("status must be todo, in_progress, or done")
@@ -128,6 +138,8 @@ def update_task_status(db: Session, task_id: int, status: str) -> dict:
     task = db.get(Task, task_id)
     if task is None:
         raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+    if member_id is not None and task.owner_id != member_id:
+        raise ForbiddenTaskError("Members can update the status of their own tasks only")
 
     old_status = task.status
     task.status = status
@@ -157,6 +169,101 @@ def update_task_due_date(db: Session, task_id: int, due_date: date) -> dict:
     }
 
 
+def update_task_owner(db: Session, task_id: int, owner_id: int | None) -> dict:
+    """Assign an active team member, or unassign a task."""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+
+    owner = (
+        db.scalar(select(TeamMember).where(TeamMember.id == owner_id).with_for_update())
+        if owner_id is not None
+        else None
+    )
+    if owner_id is not None and (owner is None or not owner.is_active):
+        raise UnknownEntityError(f"Unknown or inactive owner_id '{owner_id}'")
+
+    old_owner_id = task.owner_id
+    task.owner_id = owner.id if owner else None
+    db.commit()
+    return {
+        "task_id": task.id,
+        "old_owner_id": old_owner_id,
+        "new_owner_id": task.owner_id,
+    }
+
+
+def delete_task(db: Session, task_id: int) -> dict:
+    """Delete a task in one database transaction."""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+    db.delete(task)
+    db.commit()
+    return {"task_id": task_id, "deleted": True}
+
+
+def delete_project(db: Session, project_id: int, confirm: bool = False) -> dict:
+    """Delete a project and its tasks after explicit confirmation when it has tasks."""
+    project = db.scalar(select(Project).where(Project.id == project_id).with_for_update())
+    if project is None:
+        raise UnknownProjectError(f"Unknown project_id '{project_id}'")
+
+    task_count = db.scalar(select(func.count(Task.id)).where(Task.project_id == project_id)) or 0
+    result = {
+        "project_id": project_id,
+        "tasks": task_count,
+        "confirmation_required": task_count > 0 and not confirm,
+        "deleted": False,
+    }
+    if result["confirmation_required"]:
+        return result
+
+    db.delete(project)
+    db.commit()
+    result["deleted"] = True
+    return result
+
+
+def delete_client(db: Session, client_id: int, confirm: bool = False) -> dict:
+    """Delete a client and its projects and tasks after explicit confirmation."""
+    client = db.scalar(select(Client).where(Client.id == client_id).with_for_update())
+    if client is None:
+        raise UnknownClientError(f"Unknown client_id '{client_id}'")
+
+    db.scalars(
+        select(Project.id)
+        .where(Project.client_id == client_id)
+        .with_for_update()
+    ).all()
+    project_count = (
+        db.scalar(select(func.count(Project.id)).where(Project.client_id == client_id)) or 0
+    )
+    task_count = (
+        db.scalar(
+            select(func.count(Task.id))
+            .join(Project, Task.project_id == Project.id)
+            .where(Project.client_id == client_id)
+        )
+        or 0
+    )
+    requires_confirmation = (project_count > 0 or task_count > 0) and not confirm
+    result = {
+        "client_id": client_id,
+        "projects": project_count,
+        "tasks": task_count,
+        "confirmation_required": requires_confirmation,
+        "deleted": False,
+    }
+    if requires_confirmation:
+        return result
+
+    db.delete(client)
+    db.commit()
+    result["deleted"] = True
+    return result
+
+
 def get_week_bounds(today: date) -> tuple[date, date]:
     """Return (Monday, Sunday) for the week containing today."""
     week_start = today - timedelta(days=today.weekday())
@@ -175,11 +282,20 @@ def _resolve_client(db: Session, client_name: str) -> Client:
     return client
 
 
-def _resolve_owner(db: Session, owner_name: str) -> TeamMember:
+def _resolve_owner(db: Session, owner_name: str, active_only: bool = False) -> TeamMember:
     cleaned = owner_name.strip()
-    member = db.scalar(select(TeamMember).where(func.lower(TeamMember.name) == cleaned.lower()))
+    conditions = [func.lower(TeamMember.name) == cleaned.lower()]
+    if active_only:
+        conditions.append(TeamMember.is_active.is_(True))
+    owner_stmt = select(TeamMember).where(*conditions)
+    if active_only:
+        owner_stmt = owner_stmt.with_for_update()
+    member = db.scalar(owner_stmt)
     if member is None:
-        valid_names = db.scalars(select(TeamMember.name).order_by(TeamMember.name)).all()
+        valid_stmt = select(TeamMember.name).order_by(TeamMember.name)
+        if active_only:
+            valid_stmt = valid_stmt.where(TeamMember.is_active.is_(True))
+        valid_names = db.scalars(valid_stmt).all()
         raise UnknownEntityError(
             f"Unknown owner '{cleaned}'. Valid owners: {', '.join(valid_names)}"
         )
@@ -215,10 +331,13 @@ def list_tasks(
     search: str | None = None,
     limit: int = 50,
     today: date | None = None,
+    member_id: int | None = None,
 ) -> dict:
     """Query tasks with filters, IST date rules, full counts per client, and truncation flag."""
     effective_today = today or get_today_ist()
     conditions = []
+    if member_id is not None:
+        conditions.append(Task.owner_id == member_id)
 
     if client_name is not None and client_name.strip():
         client = _resolve_client(db, client_name)

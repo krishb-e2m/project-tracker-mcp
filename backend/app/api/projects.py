@@ -4,12 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import AuthPrincipal, get_db, require_auth
+from app.api.deps import AuthPrincipal, get_db, require_admin
 from app.services import tracker_service
 from app.services.tracker_service import (
     DuplicateEntityError,
     InvalidInputError,
     UnknownEntityError,
+    UnknownProjectError,
 )
 
 router = APIRouter(tags=["projects"])
@@ -28,10 +29,17 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
+class ProjectDeleteOut(BaseModel):
+    project_id: int
+    tasks: int
+    confirmation_required: bool
+    deleted: bool
+
+
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 def post_project(
     body: ProjectCreate,
-    _: AuthPrincipal = Depends(require_auth),
+    _: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     """Create a project for an existing client."""
@@ -59,7 +67,7 @@ def post_project(
 @router.get("/projects", response_model=list[ProjectOut])
 def get_projects(
     client: str | None = Query(default=None),
-    _: AuthPrincipal = Depends(require_auth),
+    _: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[ProjectOut]:
     """List projects, optionally filtered by client name."""
@@ -78,3 +86,23 @@ def get_projects(
         )
         for p in projects
     ]
+
+
+@router.delete("/projects/{project_id}", response_model=ProjectDeleteOut)
+def delete_project(
+    project_id: int,
+    confirm: bool = Query(default=False),
+    _: AuthPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProjectDeleteOut:
+    """Delete a project after confirmation when it contains tasks."""
+    try:
+        result = tracker_service.delete_project(db, project_id, confirm=confirm)
+    except UnknownProjectError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if result["confirmation_required"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={key: value for key, value in result.items() if key != "deleted"},
+        )
+    return ProjectDeleteOut(**result)
