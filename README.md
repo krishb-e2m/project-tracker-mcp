@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S7 (`feature/release`) — Release documentation, phone-width review, and a fresh-clone run check. S5/S6 MCP tools, the S3 board, and S4 create forms remain available.
+- **Current slice:** S8 (`feature/roles`) — mentor-requested backend roles, membership management, and authorization. The S9-S13 roadmap is documented in [AGENTS.md](./AGENTS.md).
 
 ## Screenshot
 
@@ -14,6 +14,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 - **Live URL:** [https://project-tracker-mcp.vercel.app](https://project-tracker-mcp.vercel.app) (Vercel frontend; sign-in page checked).
 - **Demo login:** Email `aarav@e2m.example`. Request the production password privately from the project owner; it is not stored in this repository. For local development, the seed password defaults to `SEED_DEMO_PASSWORD` in `.env.example`.
+- **Local admin login:** Email `admin@e2m.example`; use the local `SEED_ADMIN_PASSWORD` value. Production requires a distinct, non-default value.
 
 ## Run with Docker
 
@@ -43,6 +44,7 @@ Names only (see `.env.example` for local defaults):
 - `PORT`
 - `FRONTEND_ORIGIN`
 - `SEED_DEMO_PASSWORD`
+- `SEED_ADMIN_PASSWORD`
 - `JWT_SECRET`
 - `JWT_EXPIRE_MINUTES`
 - `MCP_API_KEY`
@@ -54,6 +56,12 @@ Names only (see `.env.example` for local defaults):
 Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`; it never accesses the database directly.
 
 The read tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`. The write tools are `create_task`, `update_task_status`, and `update_task_due_date`. Updates return the task id and old and new values. These tools use `POST /tasks`, `PATCH /tasks/{id}/status`, and `PATCH /tasks/{id}/due-date`; calls have a 10-second timeout and writes are not retried.
+
+## Roles and team access (S8)
+
+S8 is a mentor-requested backend change; it does not add or change frontend or MCP behavior. Admins and the MCP API key can use the client, project, and task endpoints. Members can list only their own tasks (including correctly scoped counts) and change only those tasks' statuses. Role and active status are read from PostgreSQL on every JWT-authenticated request, so deactivation invalidates existing tokens. The API key can list team members but only an admin JWT can create, activate, or deactivate a member.
+
+Admins and the API key can assign or unassign tasks and delete tasks, projects, and clients. Deleting a project or client with child records requires `confirm=true`; otherwise the API returns HTTP 409 with the counts and deletes nothing. Assignments to inactive members are rejected. `/auth/me` returns the signed-in user's id, name, email, and current role.
 
 ### Claude Desktop on Windows
 
@@ -145,6 +153,8 @@ erDiagram
         text name
         text email "unique, case-insensitive"
         text password_hash
+        text role "admin | member"
+        boolean is_active
     }
     tasks {
         int id PK
@@ -157,6 +167,8 @@ erDiagram
         timestamptz updated_at
     }
 ```
+
+The S8+ roadmap is mentor-requested: S9 admin panel and My Tasks UI; S10 Kanban table/board switch with drag and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
 
 ## Run Tests & Lint
 
