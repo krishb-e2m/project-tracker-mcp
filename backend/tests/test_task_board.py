@@ -324,7 +324,7 @@ def test_clients_and_projects_endpoints(authed_client) -> None:
     assert "Brightside Studio" in bad_resp.json()["detail"]
 
 
-def test_date_boundaries_overdue_and_this_week(db_session, monkeypatch) -> None:
+def test_date_boundaries_overdue_and_this_week(db_session, monkeypatch, authed_client) -> None:
     # Fixed Wednesday: 2026-12-30 (Monday 2026-12-28 .. Sunday 2027-01-03)
     fixed_today = date(2026, 12, 30)
     monkeypatch.setattr(tracker_service, "get_today_ist", lambda: fixed_today)
@@ -371,6 +371,23 @@ def test_date_boundaries_overdue_and_this_week(db_session, monkeypatch) -> None:
         "Today todo",
         "Sunday todo",
     ]
+
+    api_client, headers = authed_client
+    calendar_week = api_client.get(
+        "/tasks",
+        params={"client": "Boundary Test Co", "due": "calendar_week"},
+        headers=headers,
+    )
+    assert calendar_week.status_code == 200
+    assert calendar_week.json()["total"] == 6
+    assert {task["title"] for task in calendar_week.json()["items"]} == {
+        "Monday todo",
+        "Yesterday in progress",
+        "Yesterday done",
+        "Today todo",
+        "Sunday todo",
+        "Sunday done",
+    }
 
 
 def test_task_filters_client_owner_status_search(authed_client) -> None:

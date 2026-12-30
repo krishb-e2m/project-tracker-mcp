@@ -193,18 +193,36 @@ def update_task_owner(db: Session, task_id: int, owner_id: int | None) -> dict:
     }
 
 
-def delete_task(db: Session, task_id: int) -> dict:
-    """Delete a task in one database transaction."""
-    task = db.get(Task, task_id)
+def delete_task(db: Session, task_id: int, confirm: bool = False) -> dict:
+    """Preview or delete a task in one database transaction."""
+    task = db.scalar(
+        select(Task)
+        .where(Task.id == task_id)
+        .options(joinedload(Task.project).joinedload(Project.client))
+    )
     if task is None:
         raise UnknownTaskError(f"Unknown task_id '{task_id}'")
+
+    result = {
+        "task_id": task.id,
+        "title": task.title,
+        "client": task.project.client.name,
+        "project": task.project.name,
+        "confirmation_required": not confirm,
+        "deleted": False,
+    }
+    if not confirm:
+        return result
+
     db.delete(task)
     db.commit()
-    return {"task_id": task_id, "deleted": True}
+    result["confirmation_required"] = False
+    result["deleted"] = True
+    return result
 
 
 def delete_project(db: Session, project_id: int, confirm: bool = False) -> dict:
-    """Delete a project and its tasks after explicit confirmation when it has tasks."""
+    """Preview or delete a project and its tasks after explicit confirmation."""
     project = db.scalar(select(Project).where(Project.id == project_id).with_for_update())
     if project is None:
         raise UnknownProjectError(f"Unknown project_id '{project_id}'")
@@ -212,21 +230,24 @@ def delete_project(db: Session, project_id: int, confirm: bool = False) -> dict:
     task_count = db.scalar(select(func.count(Task.id)).where(Task.project_id == project_id)) or 0
     result = {
         "project_id": project_id,
+        "name": project.name,
+        "client": project.client.name,
         "tasks": task_count,
-        "confirmation_required": task_count > 0 and not confirm,
+        "confirmation_required": not confirm,
         "deleted": False,
     }
-    if result["confirmation_required"]:
+    if not confirm:
         return result
 
     db.delete(project)
     db.commit()
+    result["confirmation_required"] = False
     result["deleted"] = True
     return result
 
 
 def delete_client(db: Session, client_id: int, confirm: bool = False) -> dict:
-    """Delete a client and its projects and tasks after explicit confirmation."""
+    """Preview or delete a client and its projects and tasks after confirmation."""
     client = db.scalar(select(Client).where(Client.id == client_id).with_for_update())
     if client is None:
         raise UnknownClientError(f"Unknown client_id '{client_id}'")
@@ -247,19 +268,20 @@ def delete_client(db: Session, client_id: int, confirm: bool = False) -> dict:
         )
         or 0
     )
-    requires_confirmation = (project_count > 0 or task_count > 0) and not confirm
     result = {
         "client_id": client_id,
+        "name": client.name,
         "projects": project_count,
         "tasks": task_count,
-        "confirmation_required": requires_confirmation,
+        "confirmation_required": not confirm,
         "deleted": False,
     }
-    if requires_confirmation:
+    if not confirm:
         return result
 
     db.delete(client)
     db.commit()
+    result["confirmation_required"] = False
     result["deleted"] = True
     return result
 
@@ -353,11 +375,12 @@ def list_tasks(
     if due == "overdue":
         conditions.append(Task.due_date < effective_today)
         conditions.append(Task.status != "done")
-    elif due == "this_week":
+    elif due in {"this_week", "calendar_week"}:
         week_start, week_end = get_week_bounds(effective_today)
         conditions.append(Task.due_date >= week_start)
         conditions.append(Task.due_date <= week_end)
-        conditions.append(Task.status != "done")
+        if due == "this_week":
+            conditions.append(Task.status != "done")
 
     if search is not None and search.strip():
         conditions.append(Task.title.ilike(f"%{search.strip()}%"))

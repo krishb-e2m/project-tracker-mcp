@@ -31,6 +31,8 @@ class ProjectOut(BaseModel):
 
 class ProjectDeleteOut(BaseModel):
     project_id: int
+    name: str
+    client: str
     tasks: int
     confirmation_required: bool
     deleted: bool
@@ -103,6 +105,6 @@ def delete_project(
     if result["confirmation_required"]:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={key: value for key, value in result.items() if key != "deleted"},
+            detail=result,
         )
     return ProjectDeleteOut(**result)

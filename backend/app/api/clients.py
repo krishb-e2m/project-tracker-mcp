@@ -27,6 +27,7 @@ class ClientOut(BaseModel):
 
 class ClientDeleteOut(BaseModel):
     client_id: int
+    name: str
     projects: int
     tasks: int
     confirmation_required: bool
@@ -78,6 +79,6 @@ def delete_client(
     if result["confirmation_required"]:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={key: value for key, value in result.items() if key != "deleted"},
+            detail=result,
         )
     return ClientDeleteOut(**result)
