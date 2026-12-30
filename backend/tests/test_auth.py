@@ -22,9 +22,11 @@ def api_client(db_session):
         yield db_session
 
     app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as client:
-        yield client
-    app.dependency_overrides.clear()
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_login_success(api_client: TestClient) -> None:
@@ -39,6 +41,26 @@ def test_login_success(api_client: TestClient) -> None:
     assert isinstance(body["access_token"], str) and len(body["access_token"]) > 10
     assert body["member"]["email"] == "aarav@e2m.example"
     assert "password_hash" not in body["member"]
+
+
+def test_admin_login_and_auth_me(api_client: TestClient) -> None:
+    settings = get_settings()
+    login = api_client.post(
+        "/auth/login",
+        json={"email": "admin@e2m.example", "password": settings.seed_admin_password},
+    )
+    assert login.status_code == 200
+    response = api_client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": login.json()["member"]["id"],
+        "name": "Project Admin",
+        "email": "admin@e2m.example",
+        "role": "admin",
+    }
 
 
 def test_login_unknown_email_and_wrong_password_same_error(api_client: TestClient) -> None:
@@ -63,10 +85,10 @@ def test_team_members_requires_auth(api_client: TestClient) -> None:
 
 
 def test_team_members_with_valid_jwt(api_client: TestClient) -> None:
-    password = get_settings().seed_demo_password
+    settings = get_settings()
     login_resp = api_client.post(
         "/auth/login",
-        json={"email": "aarav@e2m.example", "password": password},
+        json={"email": "admin@e2m.example", "password": settings.seed_admin_password},
     )
     token = login_resp.json()["access_token"]
 
@@ -76,8 +98,9 @@ def test_team_members_with_valid_jwt(api_client: TestClient) -> None:
     )
     assert response.status_code == 200
     members = response.json()
-    assert len(members) == 5
-    assert set(members[0].keys()) == {"id", "name", "email"}
+    assert len(members) == 6
+    assert set(members[0].keys()) == {"id", "name", "email", "role", "is_active"}
+    assert all("password_hash" not in member for member in members)
 
 
 def test_team_members_with_expired_jwt(api_client: TestClient) -> None:
@@ -113,7 +136,7 @@ def test_team_members_with_api_key(api_client: TestClient) -> None:
         headers={"X-API-Key": settings.mcp_api_key},
     )
     assert ok_resp.status_code == 200
-    assert len(ok_resp.json()) == 5
+    assert len(ok_resp.json()) == 6
 
     bad_resp = api_client.get(
         "/team-members",
@@ -179,5 +202,20 @@ def test_validate_production_secrets() -> None:
             jwt_secret="prod-jwt-secret-value",
             mcp_api_key="prod-mcp-api-key-value",
             seed_demo_password="prod-demo-password-value",
+            seed_admin_password="prod-admin-password-value",
         )
     )
+
+
+def test_production_requires_distinct_admin_seed_password() -> None:
+    production_url = "postgresql://user:pass@postgres.railway.internal:5432/railway"
+    with pytest.raises(RuntimeError, match="SEED_ADMIN_PASSWORD"):
+        validate_production_secrets(
+            Settings(
+                database_url=production_url,
+                jwt_secret="prod-jwt-secret-value",
+                mcp_api_key="prod-mcp-api-key-value",
+                seed_demo_password="prod-demo-password-value",
+                seed_admin_password="prod-demo-password-value",
+            )
+        )

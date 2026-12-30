@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Client, Project, Task, TeamMember
+from app.services.auth_service import hash_password
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -18,6 +19,7 @@ TEAM_MEMBERS = [
     ("Sneha Joshi", "sneha@e2m.example"),
     ("Vikram Rao", "vikram@e2m.example"),
 ]
+ADMIN_MEMBER = ("Project Admin", "admin@e2m.example")
 
 CLIENTS_AND_PROJECTS: dict[str, list[str]] = {
     "Brightside Studio": ["Website Redesign", "SEO Audit Q1", "Brand Kit Refresh"],
@@ -118,14 +120,15 @@ SEED_TASKS_BY_PROJECT: dict[tuple[str, str], list[tuple[str, str | None, str, in
 }
 
 
-def hash_password(password: str) -> str:
-    """Hash a plaintext password using bcrypt."""
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-
-
-def seed_data(db: Session, demo_password: str | None = None) -> dict[str, int]:
+def seed_data(
+    db: Session,
+    demo_password: str | None = None,
+    admin_password: str | None = None,
+) -> dict[str, int]:
     """Load sample clients, projects, team members, and tasks idempotently."""
-    password = demo_password or get_settings().seed_demo_password
+    settings = get_settings()
+    password = demo_password or settings.seed_demo_password
+    admin_password = admin_password or settings.seed_admin_password
     today = datetime.now(IST).date()
 
     members_by_email: dict[str, TeamMember] = {}
@@ -140,39 +143,46 @@ def seed_data(db: Session, demo_password: str | None = None) -> dict[str, int]:
         elif not bcrypt.checkpw(password.encode("utf-8"), existing.password_hash.encode("utf-8")):
             existing.password_hash = hash_password(password)
             db.flush()
+        if existing.role != "member":
+            existing.role = "member"
+            db.flush()
         members_by_email[email.lower()] = existing
 
-    projects_by_key: dict[tuple[str, str], Project] = {}
-    for client_name, project_names in CLIENTS_AND_PROJECTS.items():
-        client = db.scalar(select(Client).where(func.lower(Client.name) == client_name.lower()))
-        if client is None:
+    admin_name, admin_email = ADMIN_MEMBER
+    admin = db.scalar(
+        select(TeamMember).where(func.lower(TeamMember.email) == admin_email.lower())
+    )
+    if admin is None:
+        admin = TeamMember(
+            name=admin_name,
+            email=admin_email,
+            password_hash=hash_password(admin_password),
+            role="admin",
+        )
+        db.add(admin)
+        db.flush()
+    else:
+        if not bcrypt.checkpw(admin_password.encode("utf-8"), admin.password_hash.encode("utf-8")):
+            admin.password_hash = hash_password(admin_password)
+        admin.role = "admin"
+        db.flush()
+
+    if db.scalar(select(func.count(Client.id))) == 0:
+        projects_by_key: dict[tuple[str, str], Project] = {}
+        for client_name, project_names in CLIENTS_AND_PROJECTS.items():
             client = Client(name=client_name)
             db.add(client)
             db.flush()
 
-        for project_name in project_names:
-            project = db.scalar(
-                select(Project).where(
-                    Project.client_id == client.id,
-                    func.lower(Project.name) == project_name.lower(),
-                )
-            )
-            if project is None:
+            for project_name in project_names:
                 project = Project(client_id=client.id, name=project_name)
                 db.add(project)
                 db.flush()
-            projects_by_key[(client_name.lower(), project_name.lower())] = project
+                projects_by_key[(client_name.lower(), project_name.lower())] = project
 
-    for (client_name, project_name), tasks in SEED_TASKS_BY_PROJECT.items():
-        project = projects_by_key[(client_name.lower(), project_name.lower())]
-        for title, owner_email, status, day_offset in tasks:
-            existing_task = db.scalar(
-                select(Task).where(
-                    Task.project_id == project.id,
-                    func.lower(Task.title) == title.lower(),
-                )
-            )
-            if existing_task is None:
+        for (client_name, project_name), tasks in SEED_TASKS_BY_PROJECT.items():
+            project = projects_by_key[(client_name.lower(), project_name.lower())]
+            for title, owner_email, status, day_offset in tasks:
                 owner_id = members_by_email[owner_email.lower()].id if owner_email else None
                 db.add(
                     Task(

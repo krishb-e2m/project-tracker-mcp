@@ -2,6 +2,14 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
 const TOKEN_STORAGE_KEY = "pt_access_token";
+export const UNAUTHORIZED_EVENT = "project-tracker:unauthorized";
+
+export interface CurrentUser {
+  id: number;
+  name: string;
+  email: string;
+  role: "admin" | "member";
+}
 
 export interface TeamMember {
   id: number;
@@ -33,6 +41,8 @@ export interface TeamMemberItem {
   id: number;
   name: string;
   email: string;
+  role: "admin" | "member";
+  is_active: boolean;
 }
 
 export interface TaskItem {
@@ -62,6 +72,17 @@ export class UnauthorizedError extends Error {
   }
 }
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly detail: unknown
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -77,26 +98,38 @@ export function clearStoredToken(): void {
   window.localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-async function readErrorDetail(response: Response, fallback: string): Promise<string> {
+async function readErrorDetail(
+  response: Response,
+  fallback: string
+): Promise<{ message: string; detail: unknown }> {
   try {
-    const data = (await response.json()) as {
-      detail?: string | { loc?: string[]; msg?: string }[];
-    };
+    const data = (await response.json()) as { detail?: unknown };
+    const detail = data.detail;
     if (typeof data.detail === "string" && data.detail.trim()) {
-      return data.detail;
+      return { message: data.detail, detail };
     }
     if (Array.isArray(data.detail)) {
-      const messages = data.detail.map((error) => {
+      const messages = data.detail.map((item) => {
+        const error = item as { loc?: string[]; msg?: string };
         const field = error.loc?.filter((part) => part !== "body").join(".");
         const message = error.msg || "Invalid value";
         return field ? `${field}: ${message}` : message;
       });
-      if (messages.length > 0) return messages.join("; ");
+      if (messages.length > 0) return { message: messages.join("; "), detail };
     }
+    if (response.status === 403) {
+      return { message: "You do not have permission to perform this action.", detail };
+    }
+    return { message: fallback, detail };
   } catch {
-    // Ignore non-JSON error bodies
+    return {
+      message:
+        response.status === 403
+          ? "You do not have permission to perform this action."
+          : fallback,
+      detail: undefined,
+    };
   }
-  return fallback;
 }
 
 async function authFetch<T>(
@@ -119,12 +152,16 @@ async function authFetch<T>(
 
   if (response.status === 401) {
     clearStoredToken();
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new UnauthorizedError();
   }
 
   if (!response.ok) {
-    const message = await readErrorDetail(response, `${fallbackError} (${response.status})`);
-    throw new Error(message);
+    const { message, detail } = await readErrorDetail(
+      response,
+      `${fallbackError} (${response.status})`
+    );
+    throw new ApiError(message, response.status, detail);
   }
 
   return (await response.json()) as T;
@@ -139,13 +176,20 @@ export async function login(email: string, password: string): Promise<LoginRespo
   });
 
   if (!response.ok) {
-    const message = await readErrorDetail(response, `Sign in failed (${response.status})`);
-    throw new Error(message);
+    const { message } = await readErrorDetail(
+      response,
+      `Sign in failed (${response.status})`
+    );
+    throw new ApiError(message, response.status, undefined);
   }
 
   const data = (await response.json()) as LoginResponse;
   setStoredToken(data.access_token);
   return data;
+}
+
+export async function fetchCurrentUser(): Promise<CurrentUser> {
+  return authFetch<CurrentUser>("/auth/me", "Failed to verify your account");
 }
 
 export async function fetchClients(): Promise<ClientItem[]> {
@@ -176,6 +220,33 @@ export async function fetchTeamMembers(): Promise<TeamMemberItem[]> {
   return authFetch<TeamMemberItem[]>("/team-members", "Failed to load team members");
 }
 
+export async function createTeamMember(input: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<TeamMemberItem> {
+  return authFetch<TeamMemberItem>("/team-members", "Failed to add team member", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function setTeamMemberActive(
+  memberId: number,
+  isActive: boolean
+): Promise<TeamMemberItem> {
+  return authFetch<TeamMemberItem>(
+    `/team-members/${memberId}`,
+    "Failed to update team member",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_active: isActive }),
+    }
+  );
+}
+
 export async function createTask(input: {
   project_id: number;
   title: string;
@@ -203,4 +274,59 @@ export async function fetchTasks(params: {
     search.set("due", params.due);
   }
   return authFetch<TaskListResponse>(`/tasks?${search.toString()}`, "Failed to load tasks");
+}
+
+export async function updateTaskStatus(
+  taskId: number,
+  status: TaskItem["status"]
+): Promise<void> {
+  await authFetch(`/tasks/${taskId}/status`, "Failed to update task status", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function updateTaskDueDate(taskId: number, dueDate: string): Promise<void> {
+  await authFetch(`/tasks/${taskId}/due-date`, "Failed to update task due date", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ due_date: dueDate }),
+  });
+}
+
+export async function updateTaskOwner(
+  taskId: number,
+  ownerId: number | null
+): Promise<void> {
+  await authFetch(`/tasks/${taskId}/owner`, "Failed to update task owner", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ owner_id: ownerId }),
+  });
+}
+
+export async function deleteTask(taskId: number): Promise<void> {
+  await authFetch(`/tasks/${taskId}`, "Failed to delete task", {
+    method: "DELETE",
+  });
+}
+
+export async function deleteProject(
+  projectId: number,
+  confirm: boolean
+): Promise<void> {
+  await authFetch(
+    `/projects/${projectId}?confirm=${confirm}`,
+    "Failed to delete project",
+    { method: "DELETE" }
+  );
+}
+
+export async function deleteClient(clientId: number, confirm: boolean): Promise<void> {
+  await authFetch(
+    `/clients/${clientId}?confirm=${confirm}`,
+    "Failed to delete client",
+    { method: "DELETE" }
+  );
 }

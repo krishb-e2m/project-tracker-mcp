@@ -1,10 +1,13 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S2 deployed; S3 task board, S4 create forms, S5 read-only MCP tools, S6 MCP writes, and S7 release checks are merged. The 29 December 2026 demo rehearsal is recorded in section 9.
+Status: S0-S7 are merged and v1.0 is tagged. S8 (`feature/roles`) is implemented and pushed but unmerged; it will ship with the current mentor-requested S9 slice on `feature/role-ui`. The 29 December 2026 demo rehearsal is recorded in section 9.
 
 ## 1. What I built (2-3 lines)
 The web app lists and creates clients, projects, and tasks. Six MCP tools query projects and tasks and create or update tasks through the backend REST API.
 The 29 December 2026 rehearsal confirmed the overdue count against the live board, a task status change after refresh, and all six tools in MCP Inspector.
+
+S8 adds mentor-requested admin/member roles, task ownership access rules, team-member activation, and confirmed deletion endpoints. It does not add UI or change MCP behavior.
+S9 adds role-aware screens: members see and update the status of their own tasks; admins manage clients, projects, tasks, and team members through the web app.
 
 ## 2. Why this approach
 Chosen approach:
@@ -25,6 +28,8 @@ Screens:
 1. **Login**: email and password.
 2. **Clients**: list of clients and a create-client form.
 3. **Board**: task table for one client or all clients; filters All, Overdue, Due this week; create-project and create-task forms. On "All clients", the project form asks which client to use. "All clients" is there so demo step 2 can be compared on one screen.
+4. **My Tasks**: members see only their assigned tasks and can change status; due filters are All, Overdue, and Due this week.
+5. **Team**: admins list, add, deactivate, and reactivate members. The admin account has no deactivate control.
 
 Every screen has loading, empty and error states and works on a phone.
 
@@ -62,6 +67,8 @@ erDiagram
         text name
         text email "unique"
         text password_hash
+        text role "admin | member"
+        boolean is_active
     }
 ```
 
@@ -82,7 +89,7 @@ Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day t
 
 ## 5. How I handled messy input
 
-- **Missing fields:** create requests reject blank or over-200-character text with a message naming the field. Owner is optional.
+- **Missing fields:** create requests reject blank or over-200-character text with a message naming the field. New team-member passwords must be at least 8 characters. Owner is optional.
 - **Duplicates:** case-insensitive database constraints protect client names, project names per client, and task titles per project; conflicts return HTTP 409, including concurrent creates. Member email is also unique.
 - **Unknown client or owner:** clear error with valid names; nothing is created.
 - **Bad files:** not applicable, as the project has no file upload.
@@ -95,7 +102,9 @@ Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day t
 - Live frontend: https://project-tracker-mcp.vercel.app. The sign-in page loaded during the S7 review; production credentials are shared privately.
 - The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
 - S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools: `create_task`, `update_task_status`, and `update_task_due_date`; they call `POST /tasks` and the two protected task PATCH endpoints. MCP remains local and is not deployed.
-- Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open.
+- Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open. S8 checks a user's current role and active status from PostgreSQL for each JWT-authenticated request. The seeded admin uses `admin@e2m.example` and `SEED_ADMIN_PASSWORD`; production refuses a missing/default value or a password matching `SEED_DEMO_PASSWORD`.
+- S8 permissions: admins and the API key have the existing client/project/task permissions; members list only their tasks and can change only their own task status. Only an admin JWT can create, activate, or deactivate accounts; the API key may still list team members. Inactive members cannot log in, their old tokens stop working, and they cannot be newly assigned tasks.
+- S8 deletion endpoints require `confirm=true` to delete a project or client with children. A missing confirmation returns HTTP 409 with child counts and leaves the database unchanged. Confirmed deletes use one database transaction.
 - Added to the common repo structure: `mcp-server/` with its own Dockerfile.
 - The MCP HTTP endpoint is bound to localhost. Claude Desktop launches the same server code over stdio; the Inspector connects over Streamable HTTP.
 
@@ -107,9 +116,11 @@ Estimate, not measured.
 - Likely to break first: long task lists. Results are capped at 50 and say when they are cut off.
 
 ## 8. What I skipped and what I'd add next
-Skipped (stretch goals or not required): remote MCP, weekly summary prompt, editing or deleting clients and projects, team member management, roles, live auto-refresh, embeddings (so no pgvector).
+Skipped (stretch goals or not required): remote MCP, live auto-refresh, embeddings (so no pgvector).
 
-What I'd add next: change task status from the web app.
+Mentor-requested roadmap (approved): S8 backend roles; S9 admin panel and My Tasks UI (current slice); S10 Kanban with table/board switch, drag and drop, and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`, resources `tracker://clients` and `tracker://team`, and prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
+
+What I'd add next: none beyond the approved roadmap.
 
 ## 9. Demo steps and what happened in each
 Rehearsed on 29 December 2026.

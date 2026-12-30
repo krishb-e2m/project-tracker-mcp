@@ -3,7 +3,7 @@ from urllib.parse import urlparse, urlunparse
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.config import get_settings
@@ -28,35 +28,51 @@ def get_safe_test_database_url() -> str:
 
 @pytest.fixture(scope="session")
 def test_engine():
-    """Create the local test database if needed, run Alembic migrations, and return engine."""
+    """Recreate the local *_test database, migrate it, and return an engine."""
     test_url = get_safe_test_database_url()
     parsed = urlparse(test_url)
     test_db_name = parsed.path.lstrip("/")
     admin_url = urlunparse(parsed._replace(path="/postgres"))
 
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
-    with admin_engine.connect() as conn:
-        exists = conn.execute(
-            text("SELECT 1 FROM pg_database WHERE datname = :name"),
-            {"name": test_db_name},
-        ).scalar()
-        if not exists:
-            conn.execute(text(f'CREATE DATABASE "{test_db_name}"'))
-    admin_engine.dispose()
+    try:
+        with admin_engine.connect() as conn:
+            quoted_test_db_name = admin_engine.dialect.identifier_preparer.quote_identifier(
+                test_db_name
+            )
+            conn.exec_driver_sql(f"DROP DATABASE IF EXISTS {quoted_test_db_name} WITH (FORCE)")
+            conn.exec_driver_sql(f"CREATE DATABASE {quoted_test_db_name}")
+    finally:
+        admin_engine.dispose()
 
     alembic_cfg = Config("alembic.ini")
     alembic_cfg.set_main_option("sqlalchemy.url", test_url)
     command.upgrade(alembic_cfg, "head")
 
     engine = create_engine(test_url, pool_pre_ping=True)
-    yield engine
-    engine.dispose()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture()
 def db_session(test_engine):
-    """Provide a session bound to the isolated test database, rolling back uncommitted work."""
-    testing_session_local = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
-    with testing_session_local() as session:
-        yield session
-        session.rollback()
+    """Provide a transaction-isolated session bound to the local *_test database."""
+    connection = test_engine.connect()
+    transaction = connection.begin()
+    testing_session_local = sessionmaker(
+        bind=connection,
+        autoflush=False,
+        autocommit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    try:
+        with testing_session_local() as session:
+            yield session
+    finally:
+        try:
+            if transaction.is_active:
+                transaction.rollback()
+        finally:
+            connection.close()

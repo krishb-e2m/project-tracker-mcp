@@ -2,8 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import AuthPrincipal, get_db, require_auth
 from app.config import get_settings
+from app.models import TeamMember
 from app.services.auth_service import authenticate_member, create_access_token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -18,6 +19,10 @@ class TeamMemberOut(BaseModel):
     id: int
     name: str
     email: str
+
+
+class CurrentUserOut(TeamMemberOut):
+    role: str
 
 
 class LoginResponse(BaseModel):
@@ -40,4 +45,29 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
     return LoginResponse(
         access_token=token,
         member=TeamMemberOut(id=member.id, name=member.name, email=member.email),
+    )
+
+
+@router.get("/me", response_model=CurrentUserOut)
+def get_current_user(
+    principal: AuthPrincipal = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> CurrentUserOut:
+    """Return the current JWT user's public profile and current database role."""
+    if principal.kind != "user" or principal.member_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A user login is required",
+        )
+    member = db.get(TeamMember, principal.member_id)
+    if member is None or not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Inactive or unknown team member",
+        )
+    return CurrentUserOut(
+        id=member.id,
+        name=member.name,
+        email=member.email,
+        role=member.role,
     )

@@ -8,6 +8,7 @@ LOCAL_DB_HOSTS = {"localhost", "127.0.0.1", "db"}
 DEFAULT_JWT_SECRET = "dev-jwt-secret-change-in-prod"
 DEFAULT_MCP_API_KEY = "dev-mcp-api-key-change-in-prod"
 DEFAULT_SEED_DEMO_PASSWORD = "demo-password-local"
+DEFAULT_SEED_ADMIN_PASSWORD = "admin-password-local"
 
 
 def normalize_database_url(url: str) -> str:
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     frontend_origin: str = "http://localhost:3000"
     port: int = 8000
     seed_demo_password: str = DEFAULT_SEED_DEMO_PASSWORD
+    seed_admin_password: str = DEFAULT_SEED_ADMIN_PASSWORD
     jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_expire_minutes: int = 480
     mcp_api_key: str = DEFAULT_MCP_API_KEY
@@ -57,6 +59,12 @@ def validate_production_secrets(settings: Settings) -> None:
         or settings.seed_demo_password == DEFAULT_SEED_DEMO_PASSWORD
     ):
         invalid.append("SEED_DEMO_PASSWORD")
+    if (
+        not settings.seed_admin_password.strip()
+        or settings.seed_admin_password == DEFAULT_SEED_ADMIN_PASSWORD
+        or settings.seed_admin_password == settings.seed_demo_password
+    ):
+        invalid.append("SEED_ADMIN_PASSWORD")
 
     if invalid:
         names = ", ".join(invalid)

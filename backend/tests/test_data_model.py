@@ -117,7 +117,7 @@ def test_seed_counts_and_idempotency(db_session) -> None:
     second_counts = seed_data(db_session)
 
     assert first_counts == {
-        "team_members": 5,
+        "team_members": 6,
         "clients": 5,
         "projects": 12,
         "tasks": 60,
@@ -150,6 +150,18 @@ def test_seed_counts_and_idempotency(db_session) -> None:
     expected_pw = get_settings().seed_demo_password.encode("utf-8")
     assert member.password_hash != get_settings().seed_demo_password
     assert bcrypt.checkpw(expected_pw, member.password_hash.encode("utf-8"))
+    members = db_session.scalars(select(TeamMember)).all()
+    demo_members = [member for member in members if member.email != "admin@e2m.example"]
+    assert all(member.role == "member" and member.is_active for member in demo_members)
+    admin = db_session.scalar(
+        select(TeamMember).where(func.lower(TeamMember.email) == "admin@e2m.example")
+    )
+    assert admin is not None
+    assert admin.role == "admin" and admin.is_active
+    assert bcrypt.checkpw(
+        get_settings().seed_admin_password.encode("utf-8"),
+        admin.password_hash.encode("utf-8"),
+    )
 
 
 def test_reseed_preserves_modified_task_status_and_due_date(db_session) -> None:

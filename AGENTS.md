@@ -10,7 +10,7 @@ docs/project-context.txt, docs/brief.md (local only, excluded from git) and DECI
 ## Rules
 - Do exactly what is required, nothing more. Ask before changing the plan.
 - Build ONE slice at a time, then stop and report.
-- Branch from updated main, small commits, push, give the PR link (gh is not installed). I review and merge.
+- Branch from updated main unless an approved slice explicitly builds on an unmerged slice; then branch from that slice's feature branch (S9 builds from `feature/roles`). Do not run `git add`, `git commit`, `git push`, or merge. After finishing, provide explicit PowerShell commands that stage only the changed file paths, make small logical commits, and push the branch. I review and merge.
 - Never say something works unless you ran it. List what is unverified.
 - Never commit secrets. Keep .env.example, README.md, DECISIONS.md and the status below current.
 - Keep code simple; I must be able to explain every line.
@@ -27,7 +27,7 @@ Overdue: due before today and not done. Due this week: Monday to Sunday and not 
 POST /auth/login gives a JWT. Protected routes use the existing require_auth dependency: JWT, or X-API-Key equal to MCP_API_KEY. /health and login are open. Production refuses default secrets.
 
 ## Deployment and tests
-Vercel: frontend (NEXT_PUBLIC_API_URL). Railway: backend and Postgres, root directory empty, RAILWAY_DOCKERFILE_PATH=backend/Dockerfile, FRONTEND_ORIGIN, JWT_SECRET, MCP_API_KEY, SEED_DEMO_PASSWORD. Merging to main deploys. Migrations and seed run on startup and must never reset changed data.
+Vercel: frontend (NEXT_PUBLIC_API_URL). Railway: backend and Postgres, root directory empty, RAILWAY_DOCKERFILE_PATH=backend/Dockerfile, FRONTEND_ORIGIN, JWT_SECRET, MCP_API_KEY, SEED_DEMO_PASSWORD, SEED_ADMIN_PASSWORD. Merging to main deploys. Migrations and seed run on startup and must never reset changed data.
 Checks: docker compose up -d --build; docker compose exec -T backend ruff check . ; docker compose exec -T backend pytest (separate _test database, never a remote one); frontend lint and build.
 
 ## Status
@@ -37,6 +37,18 @@ Done and merged: S5 read-only MCP server with list_projects, get_overdue_tasks, 
 Done and merged: S6 adds create_task, update_task_status, and update_task_due_date MCP tools through the protected REST API, plus task status and due-date PATCH endpoints. The project owner tested S6 in Claude Desktop.
 Done and merged: S7 phone-width review, release documentation, screenshot, and CI fix. The project owner rehearsed the demo on 29 December 2026; results are recorded in DECISIONS.md section 9.
 All three GitHub Actions jobs passed on feature/release.
+S8 (`feature/roles`) is implemented and pushed but remains unmerged to ship together with S9.
+Current slice: S9 (`feature/role-ui`) — role-based admin screens and member My Tasks UI. It is based on `feature/roles` and is awaiting review.
+
+## Mentor-requested roadmap
+These are the approved next slices; build only the current slice and stop for review:
+
+- S8 `feature/roles` (implemented): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
+- S9 `feature/role-ui` (current): admin Clients and Board controls, Team page, and member My Tasks UI. No Kanban or redesign.
+- S10: Kanban with table/board switch, drag and drop, and status dropdown.
+- S11: MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; resources `tracker://clients` and `tracker://team`; prompts `weekly_client_summary` and `daily_standup`.
+- S12: UI redesign using design skills.
+- S13: release.
 
 ## MCP design (S5, S6)
 Calls the REST API only (API_BASE_URL, MCP_API_KEY), never the database. 10s timeout, readable errors, no automatic retry on writes, small structured results. Descriptions say when to use each tool and what it returns; search asks the user when several tasks match. The compose service runs Streamable HTTP published on 127.0.0.1; Claude Desktop uses stdio from the same code via "docker compose exec -T mcp python server.py". Never print to stdout in stdio mode. MCP is not deployed.
@@ -57,4 +69,4 @@ Errors from the API (such as the list of valid client names) are passed back to 
 SDK: register with @mcp.tool(); the docstring is the description and type hints become the input schema. Verify against the current official docs before coding.
 
 ## Report format
-Branch, files changed, short explanation, what you ran and results, commits, PR link and short PR description, what is unverified, questions.
+Branch, files changed, short explanation, what you ran and results, suggested small commits (with explicit PowerShell file paths), push command, PR link if one exists, short PR description, what is unverified, questions.

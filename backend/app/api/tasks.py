@@ -5,10 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import AuthPrincipal, get_db, require_auth
+from app.api.deps import AuthPrincipal, get_db, require_admin, require_auth
 from app.services import tracker_service
 from app.services.tracker_service import (
     DuplicateEntityError,
+    ForbiddenTaskError,
     InvalidInputError,
     UnknownEntityError,
     UnknownProjectError,
@@ -44,6 +45,10 @@ class TaskDueDatePatch(BaseModel):
     due_date: date
 
 
+class TaskOwnerPatch(BaseModel):
+    owner_id: int | None
+
+
 class TaskStatusUpdateOut(BaseModel):
     task_id: int
     old_status: Literal["todo", "in_progress", "done"]
@@ -54,6 +59,12 @@ class TaskDueDateUpdateOut(BaseModel):
     task_id: int
     old_due_date: date
     new_due_date: date
+
+
+class TaskOwnerUpdateOut(BaseModel):
+    task_id: int
+    old_owner_id: int | None
+    new_owner_id: int | None
 
 
 class TaskListResponse(BaseModel):
@@ -67,7 +78,7 @@ class TaskListResponse(BaseModel):
 @router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 def post_task(
     body: TaskCreate,
-    _: AuthPrincipal = Depends(require_auth),
+    _: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> TaskOut:
     """Create a task for an existing project."""
@@ -107,12 +118,13 @@ def post_task(
 def patch_task_status(
     task_id: int,
     body: TaskStatusPatch,
-    _: AuthPrincipal = Depends(require_auth),
+    principal: AuthPrincipal = Depends(require_auth),
     db: Session = Depends(get_db),
 ) -> TaskStatusUpdateOut:
     """Update a task's status and return its old and new values."""
     try:
-        result = tracker_service.update_task_status(db, task_id, body.status)
+        member_id = principal.member_id if principal.role == "member" else None
+        result = tracker_service.update_task_status(db, task_id, body.status, member_id)
     except InvalidInputError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -120,6 +132,8 @@ def patch_task_status(
         ) from exc
     except UnknownTaskError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForbiddenTaskError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return TaskStatusUpdateOut(**result)
 
 
@@ -127,7 +141,7 @@ def patch_task_status(
 def patch_task_due_date(
     task_id: int,
     body: TaskDueDatePatch,
-    _: AuthPrincipal = Depends(require_auth),
+    _: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> TaskDueDateUpdateOut:
     """Update a task's due date and return its old and new values."""
@@ -136,6 +150,36 @@ def patch_task_due_date(
     except UnknownTaskError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return TaskDueDateUpdateOut(**result)
+
+
+@router.patch("/tasks/{task_id}/owner", response_model=TaskOwnerUpdateOut)
+def patch_task_owner(
+    task_id: int,
+    body: TaskOwnerPatch,
+    _: AuthPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> TaskOwnerUpdateOut:
+    """Assign an active team member to a task, or clear its owner."""
+    try:
+        result = tracker_service.update_task_owner(db, task_id, body.owner_id)
+    except UnknownTaskError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except UnknownEntityError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return TaskOwnerUpdateOut(**result)
+
+
+@router.delete("/tasks/{task_id}")
+def delete_task(
+    task_id: int,
+    _: AuthPrincipal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Delete a task."""
+    try:
+        return tracker_service.delete_task(db, task_id)
+    except UnknownTaskError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.get("/tasks", response_model=TaskListResponse)
@@ -148,7 +192,7 @@ def get_tasks(
     due: Literal["overdue", "this_week"] | None = Query(default=None),
     search: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    _: AuthPrincipal = Depends(require_auth),
+    principal: AuthPrincipal = Depends(require_auth),
     db: Session = Depends(get_db),
 ) -> TaskListResponse:
     """List tasks with optional filters, IST date rules, and full counts per client."""
@@ -161,6 +205,7 @@ def get_tasks(
             due=due,
             search=search,
             limit=limit,
+            member_id=principal.member_id if principal.role == "member" else None,
         )
     except UnknownEntityError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
