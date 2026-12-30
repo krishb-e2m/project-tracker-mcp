@@ -307,7 +307,7 @@ export async function updateTaskOwner(
 }
 
 export async function deleteTask(taskId: number): Promise<void> {
-  await authFetch(`/tasks/${taskId}`, "Failed to delete task", {
+  await authFetch(`/tasks/${taskId}?confirm=true`, "Failed to delete task", {
     method: "DELETE",
   });
 }

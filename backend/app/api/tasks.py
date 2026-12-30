@@ -67,6 +67,15 @@ class TaskOwnerUpdateOut(BaseModel):
     new_owner_id: int | None
 
 
+class TaskDeleteOut(BaseModel):
+    task_id: int
+    title: str
+    client: str
+    project: str
+    confirmation_required: bool
+    deleted: bool
+
+
 class TaskListResponse(BaseModel):
     items: list[TaskOut]
     total: int
@@ -169,17 +178,21 @@ def patch_task_owner(
     return TaskOwnerUpdateOut(**result)
 
 
-@router.delete("/tasks/{task_id}")
+@router.delete("/tasks/{task_id}", response_model=TaskDeleteOut)
 def delete_task(
     task_id: int,
+    confirm: bool = Query(default=False),
     _: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
-) -> dict:
-    """Delete a task."""
+) -> TaskDeleteOut:
+    """Delete a task only after explicit confirmation."""
     try:
-        return tracker_service.delete_task(db, task_id)
+        result = tracker_service.delete_task(db, task_id, confirm=confirm)
     except UnknownTaskError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if result["confirmation_required"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=result)
+    return TaskDeleteOut(**result)
 
 
 @router.get("/tasks", response_model=TaskListResponse)
@@ -189,7 +202,7 @@ def get_tasks(
     task_status: Literal["todo", "in_progress", "done"] | None = Query(
         default=None, alias="status"
     ),
-    due: Literal["overdue", "this_week"] | None = Query(default=None),
+    due: Literal["overdue", "this_week", "calendar_week"] | None = Query(default=None),
     search: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     principal: AuthPrincipal = Depends(require_auth),

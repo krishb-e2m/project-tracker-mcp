@@ -375,13 +375,13 @@ def test_delete_permissions_for_all_roles(role_client, credentials, db_session) 
             401 if actor == "anonymous" else 403
         )
         task_response = role_client.delete(
-            f"/tasks/{task.id}", headers=credentials[actor]
+            f"/tasks/{task.id}?confirm=true", headers=credentials[actor]
         )
         project_response = role_client.delete(
-            f"/projects/{project.id}", headers=credentials[actor]
+            f"/projects/{project.id}?confirm=true", headers=credentials[actor]
         )
         client_response = role_client.delete(
-            f"/clients/{client.id}", headers=credentials[actor]
+            f"/clients/{client.id}?confirm=true", headers=credentials[actor]
         )
         assert task_response.status_code == expected, task_response.text
         assert project_response.status_code == expected, project_response.text
@@ -411,6 +411,7 @@ def test_delete_confirmation_counts_and_cascade(role_client, credentials, db_ses
     assert no_confirm.status_code == 409
     assert no_confirm.json()["detail"]["projects"] == 1
     assert no_confirm.json()["detail"]["tasks"] == 1
+    assert no_confirm.json()["detail"]["deleted"] is False
     assert db_session.get(Client, client_id) is not None
     deleted = role_client.delete(
         f"/clients/{client_id}?confirm=true", headers=credentials["admin"]
@@ -442,6 +443,7 @@ def test_delete_confirmation_counts_and_cascade(role_client, credentials, db_ses
     )
     assert project_no_confirm.status_code == 409
     assert project_no_confirm.json()["detail"]["tasks"] == 1
+    assert project_no_confirm.json()["detail"]["deleted"] is False
     assert db_session.get(Project, project_id) is not None
     project_deleted = role_client.delete(
         f"/projects/{project_id}?confirm=true", headers=credentials["admin"]
@@ -449,6 +451,73 @@ def test_delete_confirmation_counts_and_cascade(role_client, credentials, db_ses
     assert project_deleted.status_code == 200
     assert project_deleted.json()["tasks"] == 1
     assert db_session.get(Task, task_id) is None
+
+
+def test_delete_previews_require_confirmation_even_without_children(
+    role_client, credentials, db_session
+) -> None:
+    client = Client(name=_unique("empty preview client"))
+    db_session.add(client)
+    db_session.flush()
+    project = Project(client_id=client.id, name=_unique("empty preview project"))
+    db_session.add(project)
+    db_session.flush()
+    task = Task(
+        project_id=project.id,
+        title=_unique("preview task"),
+        status="todo",
+        due_date=date(2027, 1, 15),
+    )
+    db_session.add(task)
+    db_session.commit()
+    client_id, project_id, task_id = client.id, project.id, task.id
+
+    task_preview = role_client.delete(
+        f"/tasks/{task_id}", headers=credentials["admin"]
+    )
+    assert task_preview.status_code == 409
+    assert task_preview.json()["detail"] == {
+        "task_id": task_id,
+        "title": task.title,
+        "client": client.name,
+        "project": project.name,
+        "confirmation_required": True,
+        "deleted": False,
+    }
+    assert db_session.get(Task, task_id) is not None
+
+    task_deleted = role_client.delete(
+        f"/tasks/{task_id}?confirm=true", headers=credentials["admin"]
+    )
+    assert task_deleted.status_code == 200
+    assert task_deleted.json()["deleted"] is True
+
+    project_preview = role_client.delete(
+        f"/projects/{project_id}", headers=credentials["admin"]
+    )
+    assert project_preview.status_code == 409
+    assert project_preview.json()["detail"]["tasks"] == 0
+    assert project_preview.json()["detail"]["deleted"] is False
+    assert db_session.get(Project, project_id) is not None
+
+    project_deleted = role_client.delete(
+        f"/projects/{project_id}?confirm=true", headers=credentials["admin"]
+    )
+    assert project_deleted.status_code == 200
+
+    client_preview = role_client.delete(
+        f"/clients/{client_id}", headers=credentials["admin"]
+    )
+    assert client_preview.status_code == 409
+    assert client_preview.json()["detail"]["projects"] == 0
+    assert client_preview.json()["detail"]["tasks"] == 0
+    assert client_preview.json()["detail"]["deleted"] is False
+    assert db_session.get(Client, client_id) is not None
+
+    client_deleted = role_client.delete(
+        f"/clients/{client_id}?confirm=true", headers=credentials["admin"]
+    )
+    assert client_deleted.status_code == 200
 
 
 def test_reseed_preserves_deletions_and_inactive_members(db_session) -> None:

@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S10 (`feature/kanban`) — a role-aware Kanban view on the admin Board and member My Tasks page. S8 and S9 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
+- **Current slice:** S11 (`feature/mcp-extensions`) — MCP owner updates, confirmed deletes, resources, and prompts. S8-S10 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
 
 ## Screenshot
 
@@ -55,7 +55,14 @@ Names only (see `.env.example` for local defaults):
 
 Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`; it never accesses the database directly.
 
-The read tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`. The write tools are `create_task`, `update_task_status`, and `update_task_due_date`. Updates return the task id and old and new values. These tools use `POST /tasks`, `PATCH /tasks/{id}/status`, and `PATCH /tasks/{id}/due-date`; calls have a 10-second timeout and writes are not retried.
+The six existing tools remain: `list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`. S11 adds `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`. Owner updates resolve active member names using the team API and can use `null` to unassign.
+Team-member creation and activation remain admin-login-only; no MCP member-management tools are exposed.
+
+Every delete tool defaults to `confirm=false`; this returns a preview and never deletes, even when the target has no children. Delete descriptions require showing the preview and waiting for a clear yes before calling again with `confirm=true`. The SDK marks delete tools as destructive. Delete calls and other writes are not automatically retried.
+
+The read-only JSON resources are `tracker://clients` (clients and their projects) and `tracker://team` (members, active state, open-task and overdue counts). Resource counts use complete API task lists; when lists are truncated, affected counts are null and the resource flags truncation. Password data is never included.
+
+The `weekly_client_summary(client_name)` prompt includes overdue tasks, open tasks due this week, and done tasks whose due date is this week. It never describes those done tasks as completed this week because completion dates are not stored. `daily_standup` groups overdue and due-this-week tasks by owner, including unassigned tasks. Prompts use backend totals and explicitly flag truncated task lists. The backend's `calendar_week` task filter includes done tasks for the weekly prompt; the backend remains the source of date rules.
 
 ## Roles and team access (S8)
 
@@ -136,7 +143,11 @@ The `exec -e` values override the MCP container's local defaults for this Claude
    ```
 
 3. In the Inspector, connect to the server.
-4. Open **Tools** to inspect and call the six read and write tools.
+4. Use **Tools** to inspect all ten tools. Try a delete with `confirm=false` first; it must return a preview without deleting. The preview includes child counts for project/client deletes.
+5. Use **Resources** to read `tracker://clients` and `tracker://team`.
+6. Use **Prompts** to render `weekly_client_summary` with a client name and `daily_standup` without arguments.
+
+In Claude Desktop, restart the app after adding the server config above. Use the server's resource picker to read `tracker://clients` or `tracker://team`, and the prompt picker to render `weekly_client_summary` or `daily_standup`. To exercise a delete, ask Claude to preview it first; inspect the target and child counts, then give a clear yes before it is allowed to call the tool with `confirm=true`.
 
 ## Database Schema
 
@@ -176,7 +187,7 @@ erDiagram
     }
 ```
 
-The approved roadmap is mentor-requested: S8 role-based backend and S9 admin panel/My Tasks UI are merged; S10 Kanban table/board switch with drag and status dropdown is the current slice; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
+The approved roadmap is mentor-requested: S8 role-based backend, S9 admin panel/My Tasks UI, and S10 Kanban are merged; S11 MCP tools, resources, and prompts are the current slice; S12 UI redesign using design skills; S13 release.
 
 ## Run Tests & Lint
 
