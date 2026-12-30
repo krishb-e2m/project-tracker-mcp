@@ -39,7 +39,8 @@ Done and merged: S7 phone-width review, release documentation, screenshot, and C
 All three GitHub Actions jobs passed on feature/release.
 Done and merged: S8 (`feature/roles`) backend roles, membership management, safe reseeding, and transactional deletes.
 Done and merged: S9 (`feature/role-ui`) role-based admin screens and member My Tasks UI.
-Current slice: S11 (`feature/mcp-extensions`) — MCP owner updates, confirmed deletes, read-only resources, and summary prompts.
+Done and merged: S11 (`feature/mcp-extensions`) MCP owner updates, confirmed deletes, read-only resources, and summary prompts.
+Current slice: S12 (`feature/ui-redesign`) — visual redesign of the existing role-aware frontend.
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
@@ -47,8 +48,8 @@ These are the approved next slices; build only the current slice and stop for re
 - S8 `feature/roles` (merged): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
 - S9 `feature/role-ui` (merged): admin Clients and Board controls, Team page, and member My Tasks UI.
 - S10 `feature/kanban` (merged): Table/Kanban switch on admin Board and member My Tasks; status columns with counts; native drag and drop plus status dropdown.
-- S11 `feature/mcp-extensions` (current): retain the six existing MCP tools and add `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; add resources `tracker://clients` and `tracker://team`; add prompts `weekly_client_summary` and `daily_standup`. MCP reads and writes only through the REST API, never the database. Deletes preview with `confirm=false`; descriptions require showing the preview and waiting for a clear yes before `confirm=true`. Do not add member-management tools.
-- S12: UI redesign using design skills.
+- S11 `feature/mcp-extensions` (merged): retain the six existing MCP tools and add `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; add resources `tracker://clients` and `tracker://team`; add prompts `weekly_client_summary` and `daily_standup`. MCP reads and writes only through the REST API, never the database. Deletes preview with `confirm=false`; descriptions require showing the preview and waiting for a clear yes before `confirm=true`. Do not add member-management tools.
+- S12 `feature/ui-redesign` (current): visual and usability redesign of login, role-aware navigation, Clients, Board table/Kanban, My Tasks, Team, forms, confirmations, and state displays. Keep plain CSS and existing actions/permissions; no API, database, or MCP changes and no new dependencies.
 - S13: release.
 
 ## MCP design (S5, S6, S11)
