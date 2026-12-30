@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S10 are merged into `main` and v1.0 is tagged. S11 (`feature/mcp-extensions`) is the current mentor-requested slice, branched from updated `main`. The 29 December 2026 demo rehearsal is recorded in section 9.
+Status: S0-S11 are merged into `main` and v1.0 is tagged. S12 (`feature/ui-redesign`) is the current mentor-requested slice, branched from updated `main`. The 29 December 2026 demo rehearsal is recorded in section 9.
 
 ## 1. What I built (2-3 lines)
 The web app lists and creates clients, projects, and tasks. Six MCP tools query projects and tasks and create or update tasks through the backend REST API.
@@ -10,6 +10,7 @@ S8 adds mentor-requested admin/member roles, task ownership access rules, team-m
 S9 adds role-aware screens: members see and update the status of their own tasks; admins manage clients, projects, tasks, and team members through the web app.
 S10 adds a Kanban view to the admin Board and member My Tasks page, with native drag-and-drop status changes and a status dropdown fallback. It does not change the API or database.
 S11 is a mentor-requested MCP extension: it retains the six existing tools, adds owner assignment and confirmed deletion tools, two read-only JSON resources, and two prompts. The MCP server continues to use the REST API only.
+S12 is a mentor-requested visual redesign of the existing frontend. It keeps role permissions, actions, API calls, data, and MCP behavior unchanged.
 
 ## 2. Why this approach
 Chosen approach:
@@ -18,6 +19,8 @@ Chosen approach:
 - One service layer in the backend holds all rules (overdue, due this week, name lookup). The web app and Claude both go through it, so their answers match.
 - The MCP server is a small Python service (official `mcp` SDK 2.x) that calls the backend REST API. It has no database credentials, so it cannot touch the database directly.
 - Docker Compose serves Streamable HTTP on localhost. Claude Desktop starts the same code over stdio with `docker compose exec`. The MCP server is not deployed.
+- S12 uses a spacious, light, solid-surface dashboard with one cobalt accent, a 4px-based spacing scale, and Inter/JetBrains Mono through Next's built-in font loader. Plain CSS is used without new npm dependencies or UI libraries. Desktop navigation moves to a role-aware sidebar; phone navigation stays compact and role-aware.
+- S12 keeps tables and Kanban scrolling contained, adds explicit overdue text in task tables, and improves focus visibility, reduced-motion handling, and delete-dialog keyboard focus without changing task or membership behavior.
 
 Considered and not picked:
 
@@ -34,6 +37,7 @@ Screens:
 5. **Team**: admins list, add, deactivate, and reactivate members. The admin account has no deactivate control.
 
 Every screen has loading, empty and error states and works on a phone.
+S12 retains these screens and states with a shared visual system; admin and member navigation remain separate.
 
 ## 3. Data model
 Implemented.
@@ -125,7 +129,7 @@ Estimate, not measured.
 ## 8. What I skipped and what I'd add next
 Skipped (stretch goals or not required): remote MCP, live auto-refresh, embeddings (so no pgvector).
 
-Mentor-requested roadmap (approved): S8 backend roles, S9 admin panel/My Tasks UI, and S10 Kanban with table/board switch, drag and drop, and status dropdown are merged; S11 adds MCP tools, resources, and prompts; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
+Mentor-requested roadmap (approved): S8 backend roles, S9 admin panel/My Tasks UI, S10 Kanban, and S11 MCP tools/resources/prompts are merged; S12 UI redesign is the current slice; S13 release. S11 does not include adding or deactivating team members.
 
 What I'd add next: none beyond the approved roadmap.
 

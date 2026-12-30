@@ -1,6 +1,14 @@
 "use client";
 
-import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  DragEvent,
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ApiError,
   clearStoredToken,
@@ -115,6 +123,60 @@ export default function HomePage() {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
+  const deleteDialogTriggerRef = useRef<HTMLElement | null>(null);
+  const deleteDialogCancelRef = useRef<HTMLButtonElement | null>(null);
+  const deleteDialogWasOpenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const isOpen = deleteTarget !== null;
+    if (isOpen && !deleteDialogWasOpenRef.current) {
+      deleteDialogCancelRef.current?.focus();
+    } else if (!isOpen && deleteDialogWasOpenRef.current) {
+      const trigger = deleteDialogTriggerRef.current;
+      if (trigger?.isConnected) trigger.focus();
+    }
+    deleteDialogWasOpenRef.current = isOpen;
+  }, [deleteTarget]);
+
+  function openDeleteDialog(target: DeleteTarget) {
+    const activeElement = document.activeElement;
+    deleteDialogTriggerRef.current =
+      activeElement instanceof HTMLElement ? activeElement : null;
+    setDeleteError(null);
+    setDeleteTarget(target);
+  }
+
+  function closeDeleteDialog() {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  }
+
+  function handleDeleteDialogKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDeleteDialog();
+      return;
+    }
+    if (event.key !== "Tab") return;
+
+    const focusable = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusable.length === 0) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   const handleUnauthorized = useCallback((message: string) => {
     clearStoredToken();
@@ -551,6 +613,52 @@ export default function HomePage() {
     (project) => !selectedClient || project.client === selectedClient
   );
 
+  const pageTitle: Record<Screen, string> = {
+    clients: "Clients",
+    board: "Board",
+    "my-tasks": "My tasks",
+    team: "Team",
+  };
+  const pageDescription: Record<Screen, string> = {
+    clients: "Keep client relationships and project work in one place.",
+    board: "Track work across clients, projects, and owners.",
+    "my-tasks": "Your assigned work, with status and due dates at a glance.",
+    team: "Manage team access and account status.",
+  };
+
+  function renderPrimaryNavigation(className: string) {
+    const items: { screen: Screen; label: string }[] =
+      currentUser?.role === "admin"
+        ? [
+            { screen: "clients", label: "Clients" },
+            { screen: "board", label: "Board" },
+            { screen: "team", label: "Team" },
+          ]
+        : [{ screen: "my-tasks", label: "My tasks" }];
+
+    return (
+      <nav className={className} aria-label="Primary navigation">
+        {items.map((item) => (
+          <button
+            key={item.screen}
+            type="button"
+            className={`nav-link ${screen === item.screen ? "nav-link-active" : ""}`}
+            aria-current={screen === item.screen ? "page" : undefined}
+            onClick={() => {
+              if (item.screen === "board") {
+                openBoard(selectedClient);
+              } else {
+                setScreen(item.screen);
+              }
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+    );
+  }
+
   function renderTaskViewToggle() {
     return (
       <div className="toolbar-group" role="group" aria-label="Task view">
@@ -570,7 +678,14 @@ export default function HomePage() {
   }
 
   function renderTaskResults(canManage: boolean) {
-    if (tasksLoading) return <div className="status-box">Loading tasks...</div>;
+    if (tasksLoading) {
+      return (
+        <div className="status-box loading-box" role="status" aria-live="polite">
+          <span className="loading-indicator" aria-hidden="true" />
+          Loading tasks...
+        </div>
+      );
+    }
     if (tasksError) {
       return (
         <div className="status-box status-error" role="alert">
@@ -630,7 +745,11 @@ export default function HomePage() {
             </div>
             <div>
               <dt>Due</dt>
-              <dd className={isOverdue ? "overdue-date" : ""}>{task.due_date}</dd>
+              <dd
+                className={`task-date ${isOverdue ? "overdue-date" : ""}`}
+              >
+                {task.due_date}
+              </dd>
             </div>
           </dl>
           <div className="kanban-task-status">
@@ -663,7 +782,7 @@ export default function HomePage() {
 
     return (
       <>
-        <p className="meta" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+        <p className="meta task-summary">
           Total matching tasks: <strong>{taskData.total}</strong> &middot; Today (IST):{" "}
           {taskData.today}
         </p>
@@ -687,6 +806,9 @@ export default function HomePage() {
                 column is empty in these views.
               </p>
             )}
+            <p className="kanban-scroll-hint">
+              Scroll within the board to see each status column.
+            </p>
             <div className="kanban-scroll">
               <div className="kanban-board">
                 {TASK_COLUMNS.map((column) => {
@@ -736,11 +858,26 @@ export default function HomePage() {
             </div>
           </>
         ) : visibleTasks.length === 0 ? (
-          <div className="status-box">No tasks match the selected filters.</div>
+          <div className="status-box empty-state">
+            <strong>No tasks match these filters.</strong>
+            <span>Try another client or due-date filter.</span>
+          </div>
         ) : (
-          <div className="table-wrap">
-            <table className="task-table">
-              <thead>
+          <>
+            <p className="table-scroll-hint">
+              On narrow screens, scroll the table sideways to see all columns.
+            </p>
+            <div
+              className="table-wrap"
+              role="region"
+              aria-label="Scrollable task table"
+              tabIndex={0}
+            >
+              <table className="task-table">
+                <caption className="sr-only">
+                  {canManage ? "Tasks on the client board" : "Your assigned tasks"}
+                </caption>
+                <thead>
                 <tr>
                   <th>Client</th>
                   <th>Project</th>
@@ -808,7 +945,8 @@ export default function HomePage() {
                           ))}
                         </select>
                       </td>
-                      <td className={isOverdue ? "overdue-date" : "due-date"}>
+                      <td className={isOverdue ? "overdue-date due-cell" : "due-date due-cell"}>
+                        {isOverdue && <span className="overdue-label">Overdue</span>}
                         {canManage ? (
                           <form
                             className="inline-edit"
@@ -851,7 +989,7 @@ export default function HomePage() {
                             className="button button-danger button-small"
                             disabled={updatingTaskId === task.id || savingStatusTaskId === task.id}
                             onClick={() =>
-                              setDeleteTarget({
+                              openDeleteDialog({
                                 kind: "task",
                                 id: task.id,
                                 label: task.title,
@@ -866,9 +1004,10 @@ export default function HomePage() {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </>
     );
@@ -876,10 +1015,19 @@ export default function HomePage() {
 
   if (checkingSession) {
     return (
-      <main className="container container-narrow">
-        <section className="card">
-          <h1>Project Tracker</h1>
-          <div className="status-box">Checking session...</div>
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-copy">
+              <strong>Project Tracker</strong>
+              <small>CLIENT WORKSPACE</small>
+            </span>
+          </div>
+          <div className="status-box loading-box" role="status" aria-live="polite">
+            <span className="loading-indicator" aria-hidden="true" />
+            Checking your session...
+          </div>
         </section>
       </main>
     );
@@ -887,10 +1035,20 @@ export default function HomePage() {
 
   if (!authenticated) {
     return (
-      <main className="container container-narrow">
-        <section className="card">
-          <h1>Project Tracker</h1>
-          <p className="subtitle">Sign in with your team member account.</p>
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-copy">
+              <strong>Project Tracker</strong>
+              <small>CLIENT WORKSPACE</small>
+            </span>
+          </div>
+          <div className="auth-intro">
+            <p className="eyebrow">TEAM SIGN IN</p>
+            <h1>Welcome back</h1>
+            <p className="subtitle">Sign in with your team member account.</p>
+          </div>
 
           {loginError && (
             <div className="status-box status-error" role="alert">
@@ -948,64 +1106,72 @@ export default function HomePage() {
   }
 
   return (
-    <main className="container">
-      <section className="card">
-        <div className="header-row">
-          <div>
-            <h1>Project Tracker</h1>
-            <p className="subtitle">
-              {currentUser ? `${currentUser.name} · ${currentUser.role}` : "Project workspace"}
-            </p>
-          </div>
-
-          <div className="nav-row">
-            {currentUser?.role === "admin" ? (
-              <>
-                <button
-                  type="button"
-                  className={`button button-secondary ${screen === "clients" ? "button-active" : ""}`}
-                  onClick={() => setScreen("clients")}
-                >
-                  Clients
-                </button>
-                <button
-                  type="button"
-                  className={`button button-secondary ${screen === "board" ? "button-active" : ""}`}
-                  onClick={() => openBoard(selectedClient)}
-                >
-                  Board
-                </button>
-                <button
-                  type="button"
-                  className={`button button-secondary ${screen === "team" ? "button-active" : ""}`}
-                  onClick={() => setScreen("team")}
-                >
-                  Team
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className={`button button-secondary ${screen === "my-tasks" ? "button-active" : ""}`}
-                onClick={() => setScreen("my-tasks")}
-              >
-                My Tasks
-              </button>
-            )}
-            <button
-              type="button"
-              className="button button-secondary"
-              onClick={handleLogout}
-            >
-              Log out
-            </button>
-          </div>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">PT</span>
+          <span className="brand-copy">
+            <strong>Project Tracker</strong>
+            <small>CLIENT WORKSPACE</small>
+          </span>
         </div>
+        <p className="sidebar-label">WORKSPACE</p>
+        {renderPrimaryNavigation("sidebar-nav")}
+        <div className="sidebar-footer">
+          <span className="user-monogram" aria-hidden="true">
+            {currentUser?.name.charAt(0).toUpperCase()}
+          </span>
+          <span className="sidebar-user">
+            <strong>{currentUser?.name}</strong>
+            <span>{currentUser?.role === "admin" ? "Administrator" : "Team member"}</span>
+          </span>
+          <button
+            type="button"
+            className="button button-quiet sidebar-logout"
+            onClick={handleLogout}
+          >
+            Log out
+          </button>
+        </div>
+      </aside>
 
+      <main className="workspace-main">
+        <header className="mobile-topbar">
+          <div className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-copy">
+              <strong>Project Tracker</strong>
+              <small>{currentUser?.role === "admin" ? "ADMIN" : "MEMBER"}</small>
+            </span>
+          </div>
+          <span className="mobile-user-label">
+            {currentUser?.name}
+          </span>
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={handleLogout}
+          >
+            Log out
+          </button>
+        </header>
+        {renderPrimaryNavigation("mobile-nav")}
+
+        <div className="workspace-content">
+          <header className="page-heading">
+            <div>
+              <p className="eyebrow">
+                {currentUser?.role === "admin" ? "ACCOUNT MANAGEMENT" : "YOUR WORKSPACE"}
+              </p>
+              <h1>{pageTitle[screen]}</h1>
+              <p className="page-description">{pageDescription[screen]}</p>
+            </div>
+          </header>
+
+          <section className="content-panel">
         {currentUser?.role === "admin" && screen === "clients" && (
           <div>
             <div className="toolbar">
-              <h2>Clients</h2>
               <button
                 type="button"
                 className="button"
@@ -1040,7 +1206,12 @@ export default function HomePage() {
               </form>
             </section>
 
-            {clientsLoading && <div className="status-box">Loading clients...</div>}
+            {clientsLoading && (
+              <div className="status-box loading-box" role="status" aria-live="polite">
+                <span className="loading-indicator" aria-hidden="true" />
+                Loading clients...
+              </div>
+            )}
 
             {!clientsLoading && clientsError && (
               <div className="status-box status-error" role="alert">
@@ -1056,7 +1227,10 @@ export default function HomePage() {
             )}
 
             {!clientsLoading && !clientsError && clients.length === 0 && (
-              <div className="status-box">No clients found.</div>
+              <div className="status-box empty-state">
+                <strong>No clients yet.</strong>
+                <span>Create a client to start organizing project work.</span>
+              </div>
             )}
 
             {!clientsLoading && !clientsError && clients.length > 0 && (
@@ -1075,7 +1249,7 @@ export default function HomePage() {
                       type="button"
                       className="button button-danger button-small"
                       onClick={() =>
-                        setDeleteTarget({
+                        openDeleteDialog({
                           kind: "client",
                           id: client.id,
                           label: client.name,
@@ -1095,8 +1269,8 @@ export default function HomePage() {
         {currentUser?.role === "admin" && screen === "board" && (
           <div>
             <div className="toolbar">
-              <div className="toolbar-group">
-                <label htmlFor="client-select" className="subtitle" style={{ margin: 0 }}>
+              <div className="toolbar-group client-filter-group">
+                <label htmlFor="client-select" className="toolbar-label">
                   Client:
                 </label>
                 <select
@@ -1132,6 +1306,7 @@ export default function HomePage() {
                     className={`button button-secondary ${
                       dueFilter === value ? "button-active" : ""
                     }`}
+                    aria-pressed={dueFilter === value}
                     onClick={() => setDueFilter(value)}
                   >
                     {label}
@@ -1310,7 +1485,10 @@ export default function HomePage() {
               <h2>Projects</h2>
               {optionsLoading && <div className="status-box">Loading projects...</div>}
               {!optionsLoading && taskProjectOptions.length === 0 && (
-                <div className="status-box">No projects found.</div>
+                <div className="status-box empty-state">
+                  <strong>No projects for this client.</strong>
+                  <span>Create a project to start adding tasks.</span>
+                </div>
               )}
               {!optionsLoading && taskProjectOptions.length > 0 && (
                 <ul className="project-list">
@@ -1324,7 +1502,7 @@ export default function HomePage() {
                         type="button"
                         className="button button-danger button-small"
                         onClick={() =>
-                          setDeleteTarget({
+                          openDeleteDialog({
                             kind: "project",
                             id: project.id,
                             label: project.name,
@@ -1347,7 +1525,6 @@ export default function HomePage() {
         {currentUser?.role === "member" && screen === "my-tasks" && (
           <div>
             <div className="toolbar">
-              <h2>My Tasks</h2>
               <div className="toolbar-group" role="group" aria-label="Task due filter">
                 {(
                   [
@@ -1360,6 +1537,7 @@ export default function HomePage() {
                     key={value}
                     type="button"
                     className={`button button-secondary ${dueFilter === value ? "button-active" : ""}`}
+                    aria-pressed={dueFilter === value}
                     onClick={() => setDueFilter(value)}
                   >
                     {label}
@@ -1374,10 +1552,6 @@ export default function HomePage() {
 
         {currentUser?.role === "admin" && screen === "team" && (
           <div>
-            <div className="toolbar">
-              <h2>Team</h2>
-            </div>
-
             <section className="create-panel">
               <h2>Add team member</h2>
               <form className="form-stack" onSubmit={(event) => void handleCreateTeamMember(event)}>
@@ -1429,7 +1603,12 @@ export default function HomePage() {
               </form>
             </section>
 
-            {teamMembersLoading && <div className="status-box">Loading team members...</div>}
+            {teamMembersLoading && (
+              <div className="status-box loading-box" role="status" aria-live="polite">
+                <span className="loading-indicator" aria-hidden="true" />
+                Loading team members...
+              </div>
+            )}
             {!teamMembersLoading && teamMembersError && (
               <div className="status-box status-error" role="alert">
                 {teamMembersError}{" "}
@@ -1443,12 +1622,25 @@ export default function HomePage() {
               </div>
             )}
             {!teamMembersLoading && !teamMembersError && teamMembers.length === 0 && (
-              <div className="status-box">No team members found.</div>
+              <div className="status-box empty-state">
+                <strong>No team members found.</strong>
+                <span>Add a team member to assign tasks.</span>
+              </div>
             )}
             {!teamMembersLoading && !teamMembersError && teamMembers.length > 0 && (
-              <div className="table-wrap">
-                <table className="task-table team-table">
-                  <thead>
+              <>
+                <p className="table-scroll-hint">
+                  On narrow screens, scroll the table sideways to see all columns.
+                </p>
+                <div
+                  className="table-wrap"
+                  role="region"
+                  aria-label="Scrollable team member table"
+                  tabIndex={0}
+                >
+                  <table className="task-table team-table">
+                    <caption className="sr-only">Team members and account status</caption>
+                    <thead>
                     <tr>
                       <th>Name</th>
                       <th>Email</th>
@@ -1463,7 +1655,15 @@ export default function HomePage() {
                         <td>{member.name}</td>
                         <td>{member.email}</td>
                         <td>{member.role === "admin" ? "Admin" : "Member"}</td>
-                        <td>{member.is_active ? "Active" : "Inactive"}</td>
+                        <td>
+                          <span
+                            className={`member-status ${
+                              member.is_active ? "member-status-active" : "member-status-inactive"
+                            }`}
+                          >
+                            {member.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </td>
                         <td>
                           {member.role === "admin" ? (
                             <span className="meta">Admin account</span>
@@ -1484,13 +1684,16 @@ export default function HomePage() {
                         </td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         )}
-      </section>
+          </section>
+        </div>
+      </main>
 
       {deleteTarget && (
         <div className="dialog-backdrop">
@@ -1499,6 +1702,8 @@ export default function HomePage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-dialog-title"
+            aria-describedby="delete-dialog-context"
+            onKeyDown={handleDeleteDialogKeyDown}
           >
             <h2 id="delete-dialog-title">
               {deleteTarget.counts ? "Confirm permanent deletion" : `Delete ${deleteTarget.kind}?`}
@@ -1506,7 +1711,7 @@ export default function HomePage() {
             <p>
               <strong>{deleteTarget.label}</strong>
             </p>
-            <p>{deleteTarget.context}</p>
+            <p id="delete-dialog-context">{deleteTarget.context}</p>
             {deleteTarget.counts && (
               <ul>
                 {deleteTarget.counts.projects !== undefined && (
@@ -1529,13 +1734,11 @@ export default function HomePage() {
             )}
             <div className="dialog-actions">
               <button
+                ref={deleteDialogCancelRef}
                 type="button"
                 className="button button-secondary"
                 disabled={deleting}
-                onClick={() => {
-                  setDeleteTarget(null);
-                  setDeleteError(null);
-                }}
+                onClick={closeDeleteDialog}
               >
                 Cancel
               </button>
@@ -1557,6 +1760,6 @@ export default function HomePage() {
           </section>
         </div>
       )}
-    </main>
+    </div>
   );
 }

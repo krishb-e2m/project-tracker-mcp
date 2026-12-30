@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S11 (`feature/mcp-extensions`) — MCP owner updates, confirmed deletes, resources, and prompts. S8-S10 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
+- **Current slice:** S12 (`feature/ui-redesign`) — visual and usability redesign of the existing frontend. S8-S11 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
 
 ## Screenshot
 
@@ -77,6 +77,12 @@ After login and on refresh, the app reads `/auth/me` and shows the appropriate s
 ## Kanban view (S10)
 
 The admin Board and member My Tasks page offer Table and Kanban views; Table is the default. Kanban has To do, In progress, and Done columns with counts for the displayed tasks. Cards show title, client, project, owner, and due date. Overdue status is determined using the API's `today` value and marked with a visible Overdue label. Drag cards between columns to update status, or use the card's status dropdown for keyboard and phone use. Both views share the existing filters. Overdue and Due this week exclude completed tasks, and the Kanban view explains why the Done column is empty in those filters. Members continue to see and update only their own tasks. No database changes are needed.
+
+## UI redesign (S12)
+
+The frontend uses a spacious light theme with solid surfaces, role-aware desktop navigation, and compact phone navigation. Existing login, Clients, Board, My Tasks, Team, forms, task actions, and delete confirmations retain their behavior and permissions. Task tables and Kanban scroll within their own containers on narrow screens, so the page itself does not scroll sideways.
+
+The redesign uses plain CSS and Next's built-in font loader for Inter and JetBrains Mono; it adds no UI library or npm dependency. Focus indicators, labeled controls, text labels for statuses and overdue tasks, reduced-motion support, and clear loading, empty, and error states are part of the shared design.
 
 ### Claude Desktop on Windows
 
@@ -187,7 +193,7 @@ erDiagram
     }
 ```
 
-The approved roadmap is mentor-requested: S8 role-based backend, S9 admin panel/My Tasks UI, and S10 Kanban are merged; S11 MCP tools, resources, and prompts are the current slice; S12 UI redesign using design skills; S13 release.
+The approved roadmap is mentor-requested: S8 role-based backend, S9 admin panel/My Tasks UI, S10 Kanban, and S11 MCP tools/resources/prompts are merged; S12 UI redesign is the current slice; S13 release.
 
 ## Run Tests & Lint
 
