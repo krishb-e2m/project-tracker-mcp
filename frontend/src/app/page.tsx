@@ -2,25 +2,46 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
+  ApiError,
   clearStoredToken,
   ClientItem,
   createClient,
   createProject,
+  createTeamMember,
   createTask,
+  CurrentUser,
+  deleteClient,
+  deleteProject,
+  deleteTask,
   DueFilter,
   fetchClients,
+  fetchCurrentUser,
   fetchProjects,
   fetchTasks,
   fetchTeamMembers,
   getStoredToken,
   login,
   ProjectItem,
+  setTeamMemberActive,
   TeamMemberItem,
+  TaskItem,
   TaskListResponse,
+  UNAUTHORIZED_EVENT,
+  updateTaskDueDate,
+  updateTaskOwner,
+  updateTaskStatus,
   UnauthorizedError,
 } from "@/lib/api";
 
-type Screen = "clients" | "board";
+type Screen = "clients" | "board" | "my-tasks" | "team";
+
+type DeleteTarget = {
+  kind: "task" | "project" | "client";
+  id: number;
+  label: string;
+  context: string;
+  counts?: { projects?: number; tasks: number };
+};
 
 const STATUS_LABELS: Record<string, string> = {
   todo: "To do",
@@ -30,7 +51,9 @@ const STATUS_LABELS: Record<string, string> = {
 
 export default function HomePage() {
   const [authenticated, setAuthenticated] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [checkingSession, setCheckingSession] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -65,12 +88,31 @@ export default function HomePage() {
   const [newTaskStatus, setNewTaskStatus] = useState<"todo" | "in_progress" | "done">("todo");
   const [creatingTask, setCreatingTask] = useState<boolean>(false);
   const [createTaskError, setCreateTaskError] = useState<string | null>(null);
+  const [updatingTaskId, setUpdatingTaskId] = useState<number | null>(null);
+  const [dueDateDrafts, setDueDateDrafts] = useState<Record<number, string>>({});
+
+  const [teamMembersLoading, setTeamMembersLoading] = useState<boolean>(false);
+  const [teamMembersError, setTeamMembersError] = useState<string | null>(null);
+  const [newMemberName, setNewMemberName] = useState<string>("");
+  const [newMemberEmail, setNewMemberEmail] = useState<string>("");
+  const [newMemberPassword, setNewMemberPassword] = useState<string>("");
+  const [creatingMember, setCreatingMember] = useState<boolean>(false);
+  const [createMemberError, setCreateMemberError] = useState<string | null>(null);
+  const [updatingMemberId, setUpdatingMemberId] = useState<number | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
 
   const handleUnauthorized = useCallback((message: string) => {
     clearStoredToken();
     setAuthenticated(false);
+    setCurrentUser(null);
     setClients([]);
     setTaskData(null);
+    setProjects([]);
+    setTeamMembers([]);
+    setScreen("clients");
     setLoginError(message);
   }, []);
 
@@ -80,7 +122,6 @@ export default function HomePage() {
     try {
       const list = await fetchClients();
       setClients(list);
-      setAuthenticated(true);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized(err.message);
@@ -89,7 +130,6 @@ export default function HomePage() {
       }
     } finally {
       setClientsLoading(false);
-      setCheckingSession(false);
     }
   }, [handleUnauthorized]);
 
@@ -134,33 +174,69 @@ export default function HomePage() {
     }
   }, [handleUnauthorized]);
 
-  useEffect(() => {
-    const token = getStoredToken();
-    const check = token
-      ? fetchClients().then((list) => {
-          setClients(list);
-          setAuthenticated(true);
-          setClientsError(null);
-        })
-      : Promise.resolve();
-
-    check
-      .catch((err) => {
-        if (err instanceof UnauthorizedError) {
-          handleUnauthorized(err.message);
-        } else {
-          setAuthenticated(true);
-          setClientsError(err instanceof Error ? err.message : "Failed to load clients");
-        }
-      })
-      .finally(() => {
-        setCheckingSession(false);
-      });
+  const loadTeamMembers = useCallback(async () => {
+    setTeamMembersLoading(true);
+    setTeamMembersError(null);
+    try {
+      setTeamMembers(await fetchTeamMembers());
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized(err.message);
+      } else {
+        setTeamMembersError(err instanceof Error ? err.message : "Failed to load team members");
+      }
+    } finally {
+      setTeamMembersLoading(false);
+    }
   }, [handleUnauthorized]);
 
   useEffect(() => {
-    if (!authenticated || screen !== "board") return;
-    const run = Promise.resolve().then(() => loadTasks(selectedClient, dueFilter));
+    const onUnauthorized = () => handleUnauthorized("Session expired. Please sign in again.");
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [handleUnauthorized]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function restoreSession() {
+      if (!getStoredToken()) {
+        setCheckingSession(false);
+        return;
+      }
+      try {
+        const user = await fetchCurrentUser();
+        if (cancelled) return;
+        setCurrentUser(user);
+        setAuthenticated(true);
+        setSessionError(null);
+        if (user.role === "admin") {
+          setScreen("clients");
+          await loadClients();
+        } else {
+          setScreen("my-tasks");
+        }
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          handleUnauthorized(err.message);
+        } else {
+          setSessionError(err instanceof Error ? err.message : "Failed to verify your account");
+        }
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    }
+
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [handleUnauthorized, loadClients, loadTasks]);
+
+  useEffect(() => {
+    if (!authenticated || (screen !== "board" && screen !== "my-tasks")) return;
+    const client = screen === "my-tasks" ? "" : selectedClient;
+    const run = Promise.resolve().then(() => loadTasks(client, dueFilter));
     void run;
   }, [authenticated, screen, selectedClient, dueFilter, loadTasks]);
 
@@ -170,16 +246,25 @@ export default function HomePage() {
     void run;
   }, [authenticated, screen, loadBoardOptions]);
 
+  useEffect(() => {
+    if (!authenticated || screen !== "team" || currentUser?.role !== "admin") return;
+    const run = Promise.resolve().then(() => loadTeamMembers());
+    void run;
+  }, [authenticated, currentUser?.role, screen, loadTeamMembers]);
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
     setLoginError(null);
+    setSessionError(null);
     try {
       await login(email, password);
+      const user = await fetchCurrentUser();
       setPassword("");
+      setCurrentUser(user);
       setAuthenticated(true);
-      setScreen("clients");
-      await loadClients();
+      setScreen(user.role === "admin" ? "clients" : "my-tasks");
+      if (user.role === "admin") await loadClients();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "Sign in failed");
     } finally {
@@ -190,8 +275,11 @@ export default function HomePage() {
   function handleLogout() {
     clearStoredToken();
     setAuthenticated(false);
+    setCurrentUser(null);
     setClients([]);
     setTaskData(null);
+    setProjects([]);
+    setTeamMembers([]);
     setSelectedClient("");
     setDueFilter("all");
     setLoginError(null);
@@ -258,9 +346,308 @@ export default function HomePage() {
     }
   }
 
+  async function handleTaskStatusChange(taskId: number, status: TaskItem["status"]) {
+    setUpdatingTaskId(taskId);
+    setTasksError(null);
+    try {
+      await updateTaskStatus(taskId, status);
+      await loadTasks(screen === "my-tasks" ? "" : selectedClient, dueFilter);
+    } catch (err) {
+      setTasksError(err instanceof Error ? err.message : "Failed to update task status");
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleTaskDueDateChange(event: FormEvent<HTMLFormElement>, taskId: number) {
+    event.preventDefault();
+    setUpdatingTaskId(taskId);
+    setTasksError(null);
+    try {
+      await updateTaskDueDate(taskId, dueDateDrafts[taskId]);
+      setDueDateDrafts((current) => {
+        const next = { ...current };
+        delete next[taskId];
+        return next;
+      });
+      await loadTasks(selectedClient, dueFilter);
+    } catch (err) {
+      setTasksError(err instanceof Error ? err.message : "Failed to update task due date");
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleTaskOwnerChange(taskId: number, value: string) {
+    if (value === "__keep_current__") return;
+    setUpdatingTaskId(taskId);
+    setTasksError(null);
+    try {
+      await updateTaskOwner(taskId, value ? Number(value) : null);
+      await loadTasks(selectedClient, dueFilter);
+    } catch (err) {
+      setTasksError(err instanceof Error ? err.message : "Failed to update task owner");
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleCreateTeamMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreatingMember(true);
+    setCreateMemberError(null);
+    try {
+      await createTeamMember({
+        name: newMemberName,
+        email: newMemberEmail,
+        password: newMemberPassword,
+      });
+      setNewMemberName("");
+      setNewMemberEmail("");
+      setNewMemberPassword("");
+      await loadTeamMembers();
+    } catch (err) {
+      setCreateMemberError(err instanceof Error ? err.message : "Failed to add team member");
+    } finally {
+      setCreatingMember(false);
+    }
+  }
+
+  async function handleTeamMemberActiveChange(member: TeamMemberItem) {
+    setUpdatingMemberId(member.id);
+    setTeamMembersError(null);
+    try {
+      const updated = await setTeamMemberActive(member.id, !member.is_active);
+      setTeamMembers((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setTeamMembersError(err instanceof Error ? err.message : "Failed to update team member");
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  }
+
+  function getDeleteCounts(error: unknown, kind: DeleteTarget["kind"]) {
+    if (
+      !(error instanceof ApiError) ||
+      error.status !== 409 ||
+      typeof error.detail !== "object" ||
+      error.detail === null ||
+      !("tasks" in error.detail) ||
+      typeof error.detail.tasks !== "number"
+    ) {
+      return null;
+    }
+    if (
+      kind === "client" &&
+      "projects" in error.detail &&
+      typeof error.detail.projects === "number"
+    ) {
+      return { projects: error.detail.projects, tasks: error.detail.tasks };
+    }
+    return { tasks: error.detail.tasks };
+  }
+
+  async function handleDeleteConfirm() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.kind === "task") {
+        await deleteTask(deleteTarget.id);
+      } else if (deleteTarget.kind === "project") {
+        await deleteProject(deleteTarget.id, Boolean(deleteTarget.counts));
+      } else {
+        await deleteClient(deleteTarget.id, Boolean(deleteTarget.counts));
+      }
+
+      const deletedKind = deleteTarget.kind;
+      setDeleteTarget(null);
+      if (deletedKind === "task") {
+        await loadTasks(screen === "my-tasks" ? "" : selectedClient, dueFilter);
+      } else if (deletedKind === "project") {
+        await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter)]);
+      } else {
+        await loadClients();
+        setSelectedClient("");
+      }
+    } catch (err) {
+      const counts = getDeleteCounts(err, deleteTarget.kind);
+      if (counts) {
+        setDeleteTarget({ ...deleteTarget, counts });
+      } else {
+        setDeleteError(err instanceof Error ? err.message : "Failed to delete");
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const taskProjectOptions = projects.filter(
     (project) => !selectedClient || project.client === selectedClient
   );
+
+  function renderTaskResults(canManage: boolean) {
+    if (tasksLoading) return <div className="status-box">Loading tasks...</div>;
+    if (tasksError) {
+      return (
+        <div className="status-box status-error" role="alert">
+          {tasksError}
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => void loadTasks(canManage ? selectedClient : "", dueFilter)}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    if (!taskData) return null;
+
+    return (
+      <>
+        <p className="meta" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+          Total matching tasks: <strong>{taskData.total}</strong> &middot; Today (IST):{" "}
+          {taskData.today}
+        </p>
+        {taskData.truncated && (
+          <div className="status-box status-warn" role="status">
+            Showing the first {taskData.items.length} of {taskData.total} matching tasks (limit
+            200). Filter by client or due date to narrow results.
+          </div>
+        )}
+        {taskData.items.length === 0 ? (
+          <div className="status-box">No tasks match the selected filters.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="task-table">
+              <thead>
+                <tr>
+                  <th>Client</th>
+                  <th>Project</th>
+                  <th>Task</th>
+                  {canManage && <th>Owner</th>}
+                  <th>Status</th>
+                  <th>Due</th>
+                  {canManage && <th>Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {taskData.items.map((task) => {
+                  const isOverdue = task.due_date < taskData.today && task.status !== "done";
+                  return (
+                    <tr key={task.id}>
+                      <td>{task.client}</td>
+                      <td>{task.project}</td>
+                      <td>{task.title}</td>
+                      {canManage && (
+                        <td>
+                          <select
+                            className="select inline-select"
+                            aria-label={`Change owner for ${task.title}`}
+                            value="__keep_current__"
+                            disabled={updatingTaskId === task.id || optionsLoading}
+                            onChange={(event) =>
+                              void handleTaskOwnerChange(task.id, event.target.value)
+                            }
+                          >
+                            <option value="__keep_current__">
+                              {task.owner ? `Keep current: ${task.owner}` : "Unassigned"}
+                            </option>
+                            {task.owner && <option value="">Unassign owner</option>}
+                            {teamMembers
+                              .filter((member) => member.is_active)
+                              .map((member) => (
+                                <option key={member.id} value={member.id}>
+                                  Assign {member.name} ({member.email})
+                                </option>
+                              ))}
+                          </select>
+                        </td>
+                      )}
+                      <td>
+                        <select
+                          className="select inline-select"
+                          aria-label={`Change status for ${task.title}`}
+                          value={task.status}
+                          disabled={updatingTaskId === task.id}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            if (value === "todo" || value === "in_progress" || value === "done") {
+                              void handleTaskStatusChange(task.id, value);
+                            }
+                          }}
+                        >
+                          {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className={isOverdue ? "overdue-date" : "due-date"}>
+                        {canManage ? (
+                          <form
+                            className="inline-edit"
+                            onSubmit={(event) => void handleTaskDueDateChange(event, task.id)}
+                          >
+                            <input
+                              type="date"
+                              aria-label={`Change due date for ${task.title}`}
+                              value={dueDateDrafts[task.id] ?? task.due_date}
+                              disabled={updatingTaskId === task.id}
+                              onChange={(event) =>
+                                setDueDateDrafts((current) => ({
+                                  ...current,
+                                  [task.id]: event.target.value,
+                                }))
+                              }
+                            />
+                            <button
+                              type="submit"
+                              className="button button-secondary button-small"
+                              disabled={
+                                updatingTaskId === task.id ||
+                                (dueDateDrafts[task.id] ?? task.due_date) === task.due_date
+                              }
+                            >
+                              Save
+                            </button>
+                          </form>
+                        ) : (
+                          task.due_date
+                        )}
+                      </td>
+                      {canManage && (
+                        <td>
+                          <button
+                            type="button"
+                            className="button button-danger button-small"
+                            onClick={() =>
+                              setDeleteTarget({
+                                kind: "task",
+                                id: task.id,
+                                label: task.title,
+                                context: `${task.client} / ${task.project}; ${STATUS_LABELS[task.status]} and due ${task.due_date}`,
+                              })
+                            }
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </>
+    );
+  }
 
   if (checkingSession) {
     return (
@@ -283,6 +670,18 @@ export default function HomePage() {
           {loginError && (
             <div className="status-box status-error" role="alert">
               {loginError}
+            </div>
+          )}
+          {sessionError && (
+            <div className="status-box status-error" role="alert">
+              {sessionError}{" "}
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => window.location.reload()}
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -329,24 +728,45 @@ export default function HomePage() {
         <div className="header-row">
           <div>
             <h1>Project Tracker</h1>
-            <p className="subtitle">Clients and task board</p>
+            <p className="subtitle">
+              {currentUser ? `${currentUser.name} · ${currentUser.role}` : "Project workspace"}
+            </p>
           </div>
 
           <div className="nav-row">
-            <button
-              type="button"
-              className={`button button-secondary ${screen === "clients" ? "button-active" : ""}`}
-              onClick={() => setScreen("clients")}
-            >
-              Clients
-            </button>
-            <button
-              type="button"
-              className={`button button-secondary ${screen === "board" ? "button-active" : ""}`}
-              onClick={() => openBoard(selectedClient)}
-            >
-              Board
-            </button>
+            {currentUser?.role === "admin" ? (
+              <>
+                <button
+                  type="button"
+                  className={`button button-secondary ${screen === "clients" ? "button-active" : ""}`}
+                  onClick={() => setScreen("clients")}
+                >
+                  Clients
+                </button>
+                <button
+                  type="button"
+                  className={`button button-secondary ${screen === "board" ? "button-active" : ""}`}
+                  onClick={() => openBoard(selectedClient)}
+                >
+                  Board
+                </button>
+                <button
+                  type="button"
+                  className={`button button-secondary ${screen === "team" ? "button-active" : ""}`}
+                  onClick={() => setScreen("team")}
+                >
+                  Team
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={`button button-secondary ${screen === "my-tasks" ? "button-active" : ""}`}
+                onClick={() => setScreen("my-tasks")}
+              >
+                My Tasks
+              </button>
+            )}
             <button
               type="button"
               className="button button-secondary"
@@ -357,7 +777,7 @@ export default function HomePage() {
           </div>
         </div>
 
-        {screen === "clients" && (
+        {currentUser?.role === "admin" && screen === "clients" && (
           <div>
             <div className="toolbar">
               <h2>Clients</h2>
@@ -417,22 +837,37 @@ export default function HomePage() {
             {!clientsLoading && !clientsError && clients.length > 0 && (
               <div className="client-grid">
                 {clients.map((client) => (
-                  <button
-                    key={client.id}
-                    type="button"
-                    className="client-card"
-                    onClick={() => openBoard(client.name)}
-                  >
-                    <strong>{client.name}</strong>
-                    <span className="client-card-hint">Open board &rarr;</span>
-                  </button>
+                  <div key={client.id} className="client-card">
+                    <button
+                      type="button"
+                      className="client-card-open"
+                      onClick={() => openBoard(client.name)}
+                    >
+                      <strong>{client.name}</strong>
+                      <span className="client-card-hint">Open board &rarr;</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-danger button-small"
+                      onClick={() =>
+                        setDeleteTarget({
+                          kind: "client",
+                          id: client.id,
+                          label: client.name,
+                          context: "This also removes every project and task belonging to the client.",
+                        })
+                      }
+                    >
+                      Delete client
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         )}
 
-        {screen === "board" && (
+        {currentUser?.role === "admin" && screen === "board" && (
           <div>
             <div className="toolbar">
               <div className="toolbar-group">
@@ -603,9 +1038,9 @@ export default function HomePage() {
                       disabled={creatingTask || optionsLoading}
                     >
                       <option value="">Unassigned</option>
-                      {teamMembers.map((member) => (
+                      {teamMembers.filter((member) => member.is_active).map((member) => (
                         <option key={member.id} value={member.name}>
-                          {member.name}
+                          {member.name} ({member.email})
                         </option>
                       ))}
                     </select>
@@ -645,73 +1080,256 @@ export default function HomePage() {
               </section>
             </div>
 
-            {tasksLoading && <div className="status-box">Loading tasks...</div>}
+            <section className="create-panel">
+              <h2>Projects</h2>
+              {optionsLoading && <div className="status-box">Loading projects...</div>}
+              {!optionsLoading && taskProjectOptions.length === 0 && (
+                <div className="status-box">No projects found.</div>
+              )}
+              {!optionsLoading && taskProjectOptions.length > 0 && (
+                <ul className="project-list">
+                  {taskProjectOptions.map((project) => (
+                    <li key={project.id}>
+                      <span>
+                        <strong>{project.name}</strong>
+                        {!selectedClient && <span className="meta"> · {project.client}</span>}
+                      </span>
+                      <button
+                        type="button"
+                        className="button button-danger button-small"
+                        onClick={() =>
+                          setDeleteTarget({
+                            kind: "project",
+                            id: project.id,
+                            label: project.name,
+                            context: `Client: ${project.client}. The project and all its tasks will be removed.`,
+                          })
+                        }
+                      >
+                        Delete project
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
-            {!tasksLoading && tasksError && (
+            {renderTaskResults(true)}
+          </div>
+        )}
+
+        {currentUser?.role === "member" && screen === "my-tasks" && (
+          <div>
+            <div className="toolbar">
+              <h2>My Tasks</h2>
+              <div className="toolbar-group" role="group" aria-label="Task due filter">
+                {(
+                  [
+                    ["all", "All"],
+                    ["overdue", "Overdue"],
+                    ["this_week", "Due this week"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`button button-secondary ${dueFilter === value ? "button-active" : ""}`}
+                    onClick={() => setDueFilter(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {renderTaskResults(false)}
+          </div>
+        )}
+
+        {currentUser?.role === "admin" && screen === "team" && (
+          <div>
+            <div className="toolbar">
+              <h2>Team</h2>
+            </div>
+
+            <section className="create-panel">
+              <h2>Add team member</h2>
+              <form className="form-stack" onSubmit={(event) => void handleCreateTeamMember(event)}>
+                <div className="field">
+                  <label htmlFor="new-member-name">Name</label>
+                  <input
+                    id="new-member-name"
+                    value={newMemberName}
+                    onChange={(event) => setNewMemberName(event.target.value)}
+                    maxLength={200}
+                    required
+                    disabled={creatingMember}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="new-member-email">Email</label>
+                  <input
+                    id="new-member-email"
+                    type="email"
+                    autoComplete="email"
+                    value={newMemberEmail}
+                    onChange={(event) => setNewMemberEmail(event.target.value)}
+                    required
+                    disabled={creatingMember}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="new-member-password">Temporary password</label>
+                  <input
+                    id="new-member-password"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={newMemberPassword}
+                    onChange={(event) => setNewMemberPassword(event.target.value)}
+                    required
+                    disabled={creatingMember}
+                  />
+                  <span className="meta">At least 8 characters.</span>
+                </div>
+                {createMemberError && (
+                  <div className="status-box status-error" role="alert">
+                    {createMemberError}
+                  </div>
+                )}
+                <button type="submit" className="button" disabled={creatingMember}>
+                  {creatingMember ? "Adding..." : "Add member"}
+                </button>
+              </form>
+            </section>
+
+            {teamMembersLoading && <div className="status-box">Loading team members...</div>}
+            {!teamMembersLoading && teamMembersError && (
               <div className="status-box status-error" role="alert">
-                {tasksError}
+                {teamMembersError}{" "}
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => void loadTeamMembers()}
+                >
+                  Retry
+                </button>
               </div>
             )}
-
-            {!tasksLoading && !tasksError && taskData && (
-              <>
-                <p className="meta" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
-                  Total matching tasks: <strong>{taskData.total}</strong> &middot; Today (IST):{" "}
-                  {taskData.today}
-                </p>
-
-                {taskData.truncated && (
-                  <div className="status-box status-warn" role="status">
-                    Showing the first {taskData.items.length} of {taskData.total} matching tasks
-                    (limit 200). Filter by client or due date to narrow results.
-                  </div>
-                )}
-
-                {taskData.items.length === 0 ? (
-                  <div className="status-box">No tasks match the selected filters.</div>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="task-table">
-                      <thead>
-                        <tr>
-                          <th>Client</th>
-                          <th>Project</th>
-                          <th>Task</th>
-                          <th>Owner</th>
-                          <th>Status</th>
-                          <th>Due</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {taskData.items.map((task) => {
-                          const isOverdue =
-                            task.due_date < taskData.today && task.status !== "done";
-                          return (
-                            <tr key={task.id}>
-                              <td>{task.client}</td>
-                              <td>{task.project}</td>
-                              <td>{task.title}</td>
-                              <td>{task.owner ?? "Unassigned"}</td>
-                              <td>
-                                <span className={`badge badge-${task.status}`}>
-                                  {STATUS_LABELS[task.status] ?? task.status}
-                                </span>
-                              </td>
-                              <td className={isOverdue ? "overdue-date" : "due-date"}>
-                                {task.due_date}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
+            {!teamMembersLoading && !teamMembersError && teamMembers.length === 0 && (
+              <div className="status-box">No team members found.</div>
+            )}
+            {!teamMembersLoading && !teamMembersError && teamMembers.length > 0 && (
+              <div className="table-wrap">
+                <table className="task-table team-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teamMembers.map((member) => (
+                      <tr key={member.id}>
+                        <td>{member.name}</td>
+                        <td>{member.email}</td>
+                        <td>{member.role === "admin" ? "Admin" : "Member"}</td>
+                        <td>{member.is_active ? "Active" : "Inactive"}</td>
+                        <td>
+                          {member.role === "admin" ? (
+                            <span className="meta">Admin account</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button-secondary button-small"
+                              disabled={updatingMemberId === member.id}
+                              onClick={() => void handleTeamMemberActiveChange(member)}
+                            >
+                              {updatingMemberId === member.id
+                                ? "Saving..."
+                                : member.is_active
+                                  ? "Deactivate"
+                                  : "Reactivate"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}
       </section>
+
+      {deleteTarget && (
+        <div className="dialog-backdrop">
+          <section
+            className="delete-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-dialog-title"
+          >
+            <h2 id="delete-dialog-title">
+              {deleteTarget.counts ? "Confirm permanent deletion" : `Delete ${deleteTarget.kind}?`}
+            </h2>
+            <p>
+              <strong>{deleteTarget.label}</strong>
+            </p>
+            <p>{deleteTarget.context}</p>
+            {deleteTarget.counts && (
+              <ul>
+                {deleteTarget.counts.projects !== undefined && (
+                  <li>{deleteTarget.counts.projects} project(s)</li>
+                )}
+                <li>{deleteTarget.counts.tasks} task(s)</li>
+              </ul>
+            )}
+            {(deleteTarget.kind === "client" || deleteTarget.kind === "project") &&
+              !deleteTarget.counts && (
+                <p className="meta">
+                  You will review the exact child counts before any records with contents are
+                  deleted.
+                </p>
+              )}
+            {deleteError && (
+              <div className="status-box status-error" role="alert">
+                {deleteError}
+              </div>
+            )}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={deleting}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                disabled={deleting}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deleting
+                  ? "Deleting..."
+                  : deleteTarget.counts
+                    ? "Delete permanently"
+                    : deleteTarget.kind === "task"
+                      ? "Delete task"
+                      : "Continue"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
