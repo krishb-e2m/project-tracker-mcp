@@ -37,15 +37,16 @@ Done and merged: S5 read-only MCP server with list_projects, get_overdue_tasks, 
 Done and merged: S6 adds create_task, update_task_status, and update_task_due_date MCP tools through the protected REST API, plus task status and due-date PATCH endpoints. The project owner tested S6 in Claude Desktop.
 Done and merged: S7 phone-width review, release documentation, screenshot, and CI fix. The project owner rehearsed the demo on 29 December 2026; results are recorded in DECISIONS.md section 9.
 All three GitHub Actions jobs passed on feature/release.
-S8 (`feature/roles`) is implemented and pushed but remains unmerged to ship together with S9.
-Current slice: S9 (`feature/role-ui`) — role-based admin screens and member My Tasks UI. It is based on `feature/roles` and is awaiting review.
+Done and merged: S8 (`feature/roles`) backend roles, membership management, safe reseeding, and transactional deletes.
+Done and merged: S9 (`feature/role-ui`) role-based admin screens and member My Tasks UI.
+Current slice: S10 (`feature/kanban`) — a table/Kanban switch for the admin Board and member My Tasks page.
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
 
-- S8 `feature/roles` (implemented): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
-- S9 `feature/role-ui` (current): admin Clients and Board controls, Team page, and member My Tasks UI. No Kanban or redesign.
-- S10: Kanban with table/board switch, drag and drop, and status dropdown.
+- S8 `feature/roles` (merged): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
+- S9 `feature/role-ui` (merged): admin Clients and Board controls, Team page, and member My Tasks UI.
+- S10 `feature/kanban` (current): Table/Kanban switch on admin Board and member My Tasks; status columns with counts; native drag and drop plus status dropdown.
 - S11: MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; resources `tracker://clients` and `tracker://team`; prompts `weekly_client_summary` and `daily_standup`.
 - S12: UI redesign using design skills.
 - S13: release.

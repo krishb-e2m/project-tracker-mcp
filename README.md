@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S9 (`feature/role-ui`) — mentor-requested role-aware admin and member screens, based on S8 (`feature/roles`). The S10-S13 roadmap is documented in [AGENTS.md](./AGENTS.md).
+- **Current slice:** S10 (`feature/kanban`) — a role-aware Kanban view on the admin Board and member My Tasks page. S8 and S9 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
 
 ## Screenshot
 
@@ -66,6 +66,10 @@ Admins and the API key can assign or unassign tasks and delete tasks, projects, 
 ## Role-based UI (S9)
 
 After login and on refresh, the app reads `/auth/me` and shows the appropriate screens. Members get only their own tasks, with All, Overdue, and Due this week filters and a status selector. Admins get the Clients and Board screens, task status/due-date/owner controls, confirmed task/project/client deletion, and a Team page for adding, deactivating, and reactivating members. The seeded admin is never offered a deactivation action. A 401 returns the user to sign-in; permission errors are shown in the page.
+
+## Kanban view (S10)
+
+The admin Board and member My Tasks page offer Table and Kanban views; Table is the default. Kanban has To do, In progress, and Done columns with counts for the displayed tasks. Cards show title, client, project, owner, and due date. Overdue status is determined using the API's `today` value and marked with a visible Overdue label. Drag cards between columns to update status, or use the card's status dropdown for keyboard and phone use. Both views share the existing filters. Overdue and Due this week exclude completed tasks, and the Kanban view explains why the Done column is empty in those filters. Members continue to see and update only their own tasks. No database changes are needed.
 
 ### Claude Desktop on Windows
 
@@ -172,7 +176,7 @@ erDiagram
     }
 ```
 
-The S8+ roadmap is mentor-requested: S8 role-based backend, S9 admin panel and My Tasks UI; S10 Kanban table/board switch with drag and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
+The approved roadmap is mentor-requested: S8 role-based backend and S9 admin panel/My Tasks UI are merged; S10 Kanban table/board switch with drag and status dropdown is the current slice; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
 
 ## Run Tests & Lint
 

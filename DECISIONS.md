@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S7 are merged and v1.0 is tagged. S8 (`feature/roles`) is implemented and pushed but unmerged; it will ship with the current mentor-requested S9 slice on `feature/role-ui`. The 29 December 2026 demo rehearsal is recorded in section 9.
+Status: S0-S9 are merged into `main` and v1.0 is tagged. S10 (`feature/kanban`) is the current mentor-requested slice, branched from updated `main`. The 29 December 2026 demo rehearsal is recorded in section 9.
 
 ## 1. What I built (2-3 lines)
 The web app lists and creates clients, projects, and tasks. Six MCP tools query projects and tasks and create or update tasks through the backend REST API.
@@ -8,6 +8,7 @@ The 29 December 2026 rehearsal confirmed the overdue count against the live boar
 
 S8 adds mentor-requested admin/member roles, task ownership access rules, team-member activation, and confirmed deletion endpoints. It does not add UI or change MCP behavior.
 S9 adds role-aware screens: members see and update the status of their own tasks; admins manage clients, projects, tasks, and team members through the web app.
+S10 adds a Kanban view to the admin Board and member My Tasks page, with native drag-and-drop status changes and a status dropdown fallback. It does not change the API or database.
 
 ## 2. Why this approach
 Chosen approach:
@@ -27,8 +28,8 @@ Screens:
 
 1. **Login**: email and password.
 2. **Clients**: list of clients and a create-client form.
-3. **Board**: task table for one client or all clients; filters All, Overdue, Due this week; create-project and create-task forms. On "All clients", the project form asks which client to use. "All clients" is there so demo step 2 can be compared on one screen.
-4. **My Tasks**: members see only their assigned tasks and can change status; due filters are All, Overdue, and Due this week.
+3. **Board**: task table or Kanban for one client or all clients; filters All, Overdue, Due this week; create-project and create-task forms. On "All clients", the project form asks which client to use. "All clients" is there so demo step 2 can be compared on one screen.
+4. **My Tasks**: members see only their assigned tasks and can change status; due filters are All, Overdue, and Due this week. They can use either the table or Kanban view.
 5. **Team**: admins list, add, deactivate, and reactivate members. The admin account has no deactivate control.
 
 Every screen has loading, empty and error states and works on a phone.
@@ -118,7 +119,7 @@ Estimate, not measured.
 ## 8. What I skipped and what I'd add next
 Skipped (stretch goals or not required): remote MCP, live auto-refresh, embeddings (so no pgvector).
 
-Mentor-requested roadmap (approved): S8 backend roles; S9 admin panel and My Tasks UI (current slice); S10 Kanban with table/board switch, drag and drop, and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`, resources `tracker://clients` and `tracker://team`, and prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
+Mentor-requested roadmap (approved): S8 backend roles and S9 admin panel/My Tasks UI are merged; S10 Kanban with table/board switch, drag and drop, and status dropdown is the current slice; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`, resources `tracker://clients` and `tracker://team`, and prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
 
 What I'd add next: none beyond the approved roadmap.
 
