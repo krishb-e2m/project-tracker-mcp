@@ -4,29 +4,41 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S12 (`feature/ui-redesign`) — visual and usability redesign of the existing frontend. S8-S11 are merged into `main`; the remaining roadmap is documented in [AGENTS.md](./AGENTS.md).
+- **Current slice:** S13 (`feature/final-release`) — release verification and documentation; no new features. S8-S12 are merged into `main`; see [AGENTS.md](./AGENTS.md) for the completed roadmap.
 
 ## Screenshot
 
 ![Project tracker board showing tasks across all clients](images/board.png)
 
+`images/board.png` shows the current admin Kanban UI, visually checked against the S12 frontend.
+
+## Features
+
+- Admins manage clients, projects, tasks, owners, due dates, statuses, and team access.
+- Members see only their assigned tasks and can change only their own task status.
+- The Board and My Tasks pages have table and Kanban views, with client/due filters and visible overdue labels.
+- Claude Desktop connects to the MCP server, which uses the same REST API as the web app. It provides ten tools, two read-only resources, and two prompts.
+
 ## Live URL & Demo Login
 
-- **Live URL:** [https://project-tracker-mcp.vercel.app](https://project-tracker-mcp.vercel.app) (Vercel frontend; sign-in page checked).
-- **Demo login:** Email `aarav@e2m.example`. Request the production password privately from the project owner; it is not stored in this repository. For local development, the seed password defaults to `SEED_DEMO_PASSWORD` in `.env.example`.
-- **Local admin login:** Email `admin@e2m.example`; use the local `SEED_ADMIN_PASSWORD` value. Production requires a distinct, non-default value.
+- **Live URL:** [https://project-tracker-mcp.vercel.app](https://project-tracker-mcp.vercel.app) (Vercel frontend; the sign-in form loaded during S13 checks, but production login was not tested).
+- **Production admin:** `admin@e2m.example`
+- **Production member:** `aarav@e2m.example`
+- The project owner shares production passwords privately. They are never stored in Git or this README. For local development, use the `SEED_ADMIN_PASSWORD` and `SEED_DEMO_PASSWORD` values from your local environment. Production refuses missing/default seed passwords and refuses an admin password equal to the demo password.
 
 ## Run with Docker
 
-From the repository root (works on a fresh clone with safe local defaults; runs Alembic migrations and loads seed data automatically on backend startup):
+From the repository root, no `.env` file is required for local development. On a fresh clone, `docker compose up` builds and starts the frontend, backend, PostgreSQL, and MCP services with local-only defaults. The backend runs Alembic migrations and loads sample data automatically on startup. Demo clients, projects, and tasks are seeded only when there are no clients; later restarts do not restore deleted demo rows, and reseeding does not reactivate deactivated members.
 
 ```bash
-docker compose up --build
+docker compose up
 ```
 
 Then open:
 - Frontend: http://localhost:3000
 - Backend `/health`: http://localhost:8000/health
+
+Use `Ctrl+C` to stop the foreground stack. `docker compose down` stops and removes its containers and network but keeps the PostgreSQL volume; do not add `-v` unless you intend to delete local data. To customize local values, copy `.env.example` to `.env` and edit it.
 
 ## Deployment Notes (Railway)
 
@@ -193,30 +205,33 @@ erDiagram
     }
 ```
 
-The approved roadmap is mentor-requested: S8 role-based backend, S9 admin panel/My Tasks UI, S10 Kanban, and S11 MCP tools/resources/prompts are merged; S12 UI redesign is the current slice; S13 release.
+The approved roadmap is mentor-requested: S8 roles/member management/deletes, S9 admin panel/My Tasks UI, S10 Kanban, S11 MCP extensions, and S12 UI redesign are merged. S13 (`feature/final-release`) is final verification and documentation only.
 
-## Run Tests & Lint
+## Run Tests, Lint, and Build
 
-### Backend (requires PostgreSQL)
+Start the local stack first; it creates the separate `project_tracker_test` database for backend tests. Never point tests at Railway or another remote database.
 
-```bash
+```powershell
+docker compose up -d --build
 docker compose exec -T backend ruff check .
 docker compose exec -T backend pytest
 ```
 
 ### Frontend
 
-```bash
-cd frontend
+```powershell
+Push-Location frontend
 npm.cmd run lint
 npm.cmd run build
+Pop-Location
 ```
 
 ### MCP server
 
-```bash
-cd mcp-server
+```powershell
+Push-Location mcp-server
 python -m pip install -r requirements-dev.txt
-ruff check --select E,F,I --line-length 100 .
-pytest
+python -m ruff check --select E,F,I --line-length 100 .
+python -m pytest
+Pop-Location
 ```
