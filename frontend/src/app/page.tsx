@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   clearStoredToken,
@@ -34,6 +34,7 @@ import {
 } from "@/lib/api";
 
 type Screen = "clients" | "board" | "my-tasks" | "team";
+type TaskView = "table" | "kanban";
 
 type DeleteTarget = {
   kind: "task" | "project" | "client";
@@ -48,6 +49,12 @@ const STATUS_LABELS: Record<string, string> = {
   in_progress: "In progress",
   done: "Done",
 };
+
+const TASK_COLUMNS: { status: TaskItem["status"]; label: string }[] = [
+  { status: "todo", label: "To do" },
+  { status: "in_progress", label: "In progress" },
+  { status: "done", label: "Done" },
+];
 
 export default function HomePage() {
   const [authenticated, setAuthenticated] = useState<boolean>(false);
@@ -69,9 +76,14 @@ export default function HomePage() {
 
   const [selectedClient, setSelectedClient] = useState<string>("");
   const [dueFilter, setDueFilter] = useState<DueFilter>("all");
+  const [taskView, setTaskView] = useState<TaskView>("table");
   const [taskData, setTaskData] = useState<TaskListResponse | null>(null);
   const [tasksLoading, setTasksLoading] = useState<boolean>(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
+  const [statusUpdateError, setStatusUpdateError] = useState<string | null>(null);
+  const [savingStatusTaskId, setSavingStatusTaskId] = useState<number | null>(null);
+  const savingStatusTaskIdRef = useRef<number | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
 
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([]);
@@ -137,6 +149,7 @@ export default function HomePage() {
     async (clientName: string, due: DueFilter) => {
       setTasksLoading(true);
       setTasksError(null);
+      setStatusUpdateError(null);
       try {
         const data = await fetchTasks({
           client: clientName || undefined,
@@ -282,6 +295,7 @@ export default function HomePage() {
     setTeamMembers([]);
     setSelectedClient("");
     setDueFilter("all");
+    setTaskView("table");
     setLoginError(null);
   }
 
@@ -347,16 +361,65 @@ export default function HomePage() {
   }
 
   async function handleTaskStatusChange(taskId: number, status: TaskItem["status"]) {
-    setUpdatingTaskId(taskId);
-    setTasksError(null);
+    if (savingStatusTaskIdRef.current !== null || updatingTaskId !== null) return;
+    const task = taskData?.items.find((item) => item.id === taskId);
+    if (!task || task.status === status) return;
+
+    savingStatusTaskIdRef.current = taskId;
+    setSavingStatusTaskId(taskId);
+    setStatusUpdateError(null);
+    setDraggedTaskId(null);
+    setTaskData((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((item) =>
+              item.id === taskId ? { ...item, status } : item
+            ),
+          }
+        : current
+    );
     try {
       await updateTaskStatus(taskId, status);
       await loadTasks(screen === "my-tasks" ? "" : selectedClient, dueFilter);
     } catch (err) {
-      setTasksError(err instanceof Error ? err.message : "Failed to update task status");
+      setTaskData((current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === taskId ? { ...item, status: task.status } : item
+              ),
+            }
+          : current
+      );
+      setStatusUpdateError(err instanceof Error ? err.message : "Failed to update task status");
     } finally {
-      setUpdatingTaskId(null);
+      savingStatusTaskIdRef.current = null;
+      setSavingStatusTaskId(null);
     }
+  }
+
+  function handleTaskDragStart(event: DragEvent<HTMLElement>, taskId: number) {
+    if (savingStatusTaskIdRef.current !== null || updatingTaskId !== null) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(taskId));
+    setDraggedTaskId(taskId);
+  }
+
+  function handleTaskDrop(event: DragEvent<HTMLElement>, status: TaskItem["status"]) {
+    event.preventDefault();
+    if (savingStatusTaskIdRef.current !== null || updatingTaskId !== null) return;
+    const taskId = Number(event.dataTransfer.getData("text/plain"));
+    if (!Number.isInteger(taskId) || taskId <= 0) return;
+    const task = taskData?.items.find((item) => item.id === taskId);
+    if (task && task.status !== status) {
+      void handleTaskStatusChange(taskId, status);
+    }
+    setDraggedTaskId(null);
   }
 
   async function handleTaskDueDateChange(event: FormEvent<HTMLFormElement>, taskId: number) {
@@ -488,6 +551,24 @@ export default function HomePage() {
     (project) => !selectedClient || project.client === selectedClient
   );
 
+  function renderTaskViewToggle() {
+    return (
+      <div className="toolbar-group" role="group" aria-label="Task view">
+        {(["table", "kanban"] as const).map((view) => (
+          <button
+            key={view}
+            type="button"
+            className={`button button-secondary ${taskView === view ? "button-active" : ""}`}
+            aria-pressed={taskView === view}
+            onClick={() => setTaskView(view)}
+          >
+            {view === "table" ? "Table" : "Kanban"}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   function renderTaskResults(canManage: boolean) {
     if (tasksLoading) return <div className="status-box">Loading tasks...</div>;
     if (tasksError) {
@@ -506,6 +587,80 @@ export default function HomePage() {
     }
     if (!taskData) return null;
 
+    const today = taskData.today;
+    const visibleTasks = taskData.items.filter(
+      (task) => dueFilter === "all" || task.status !== "done"
+    );
+    const statusControlsDisabled = savingStatusTaskId !== null || updatingTaskId !== null;
+    const draggedTaskStatus = taskData.items.find(
+      (task) => task.id === draggedTaskId
+    )?.status;
+
+    function renderKanbanCard(task: TaskItem) {
+      const isOverdue = task.due_date < today && task.status !== "done";
+      return (
+        <article
+          key={task.id}
+          className={`kanban-task ${draggedTaskId === task.id ? "kanban-task-dragging" : ""}`}
+          draggable={!statusControlsDisabled}
+          onDragStart={(event) => handleTaskDragStart(event, task.id)}
+          onDragEnd={() => setDraggedTaskId(null)}
+          aria-label={`Task card: ${task.title}`}
+        >
+          <div className="kanban-task-heading">
+            <h4>{task.title}</h4>
+            {isOverdue && (
+              <span className="kanban-overdue" aria-label="Overdue task">
+                Overdue
+              </span>
+            )}
+          </div>
+          <dl className="kanban-task-details">
+            <div>
+              <dt>Client</dt>
+              <dd>{task.client}</dd>
+            </div>
+            <div>
+              <dt>Project</dt>
+              <dd>{task.project}</dd>
+            </div>
+            <div>
+              <dt>Owner</dt>
+              <dd>{task.owner ?? "Unassigned"}</dd>
+            </div>
+            <div>
+              <dt>Due</dt>
+              <dd className={isOverdue ? "overdue-date" : ""}>{task.due_date}</dd>
+            </div>
+          </dl>
+          <div className="kanban-task-status">
+            <label htmlFor={`kanban-status-${task.id}`}>Status</label>
+            <select
+              id={`kanban-status-${task.id}`}
+              className="select inline-select"
+              value={task.status}
+              disabled={statusControlsDisabled}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "todo" || value === "in_progress" || value === "done") {
+                  void handleTaskStatusChange(task.id, value);
+                }
+              }}
+            >
+              {TASK_COLUMNS.map((column) => (
+                <option key={column.status} value={column.status}>
+                  {column.label}
+                </option>
+              ))}
+            </select>
+            {savingStatusTaskId === task.id && (
+              <span className="kanban-saving">Saving...</span>
+            )}
+          </div>
+        </article>
+      );
+    }
+
     return (
       <>
         <p className="meta" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
@@ -515,10 +670,72 @@ export default function HomePage() {
         {taskData.truncated && (
           <div className="status-box status-warn" role="status">
             Showing the first {taskData.items.length} of {taskData.total} matching tasks (limit
-            200). Filter by client or due date to narrow results.
+            200). Filter by client or due date to narrow results. Kanban counts show these
+            displayed tasks.
           </div>
         )}
-        {taskData.items.length === 0 ? (
+        {statusUpdateError && (
+          <div className="status-box status-error" role="alert">
+            {statusUpdateError}
+          </div>
+        )}
+        {taskView === "kanban" ? (
+          <>
+            {dueFilter !== "all" && (
+              <p className="kanban-filter-note">
+                Done tasks are excluded from Overdue and Due this week filters, so the Done
+                column is empty in these views.
+              </p>
+            )}
+            <div className="kanban-scroll">
+              <div className="kanban-board">
+                {TASK_COLUMNS.map((column) => {
+                  const columnTasks = visibleTasks.filter(
+                    (task) => task.status === column.status
+                  );
+                  const excludesDone = column.status === "done" && dueFilter !== "all";
+                  return (
+                    <section
+                      key={column.status}
+                      className={`kanban-column ${
+                        draggedTaskStatus !== undefined &&
+                        draggedTaskStatus !== column.status
+                          ? "kanban-column-ready"
+                          : ""
+                      }`}
+                      aria-label={`${column.label}, ${columnTasks.length} tasks`}
+                      onDragOver={(event) => {
+                        if (!statusControlsDisabled && draggedTaskId !== null) {
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = "move";
+                        }
+                      }}
+                      onDrop={(event) => handleTaskDrop(event, column.status)}
+                    >
+                      <div className="kanban-column-heading">
+                        <h3>{column.label}</h3>
+                        <span className="kanban-count">{columnTasks.length}</span>
+                      </div>
+                      {columnTasks.length === 0 ? (
+                        <p className="kanban-empty">
+                          {excludesDone
+                            ? `Done tasks are excluded from the ${
+                                dueFilter === "overdue" ? "Overdue" : "Due this week"
+                              } filter.`
+                            : "No tasks in this column."}
+                        </p>
+                      ) : (
+                        <div className="kanban-cards">
+                          {columnTasks.map((task) => renderKanbanCard(task))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : visibleTasks.length === 0 ? (
           <div className="status-box">No tasks match the selected filters.</div>
         ) : (
           <div className="table-wrap">
@@ -535,7 +752,7 @@ export default function HomePage() {
                 </tr>
               </thead>
               <tbody>
-                {taskData.items.map((task) => {
+                {visibleTasks.map((task) => {
                   const isOverdue = task.due_date < taskData.today && task.status !== "done";
                   return (
                     <tr key={task.id}>
@@ -548,7 +765,11 @@ export default function HomePage() {
                             className="select inline-select"
                             aria-label={`Change owner for ${task.title}`}
                             value="__keep_current__"
-                            disabled={updatingTaskId === task.id || optionsLoading}
+                            disabled={
+                              updatingTaskId === task.id ||
+                              savingStatusTaskId !== null ||
+                              optionsLoading
+                            }
                             onChange={(event) =>
                               void handleTaskOwnerChange(task.id, event.target.value)
                             }
@@ -572,7 +793,7 @@ export default function HomePage() {
                           className="select inline-select"
                           aria-label={`Change status for ${task.title}`}
                           value={task.status}
-                          disabled={updatingTaskId === task.id}
+                          disabled={statusControlsDisabled}
                           onChange={(event) => {
                             const value = event.target.value;
                             if (value === "todo" || value === "in_progress" || value === "done") {
@@ -597,7 +818,9 @@ export default function HomePage() {
                               type="date"
                               aria-label={`Change due date for ${task.title}`}
                               value={dueDateDrafts[task.id] ?? task.due_date}
-                              disabled={updatingTaskId === task.id}
+                              disabled={
+                                updatingTaskId === task.id || savingStatusTaskId !== null
+                              }
                               onChange={(event) =>
                                 setDueDateDrafts((current) => ({
                                   ...current,
@@ -610,6 +833,7 @@ export default function HomePage() {
                               className="button button-secondary button-small"
                               disabled={
                                 updatingTaskId === task.id ||
+                                savingStatusTaskId !== null ||
                                 (dueDateDrafts[task.id] ?? task.due_date) === task.due_date
                               }
                             >
@@ -625,6 +849,7 @@ export default function HomePage() {
                           <button
                             type="button"
                             className="button button-danger button-small"
+                            disabled={updatingTaskId === task.id || savingStatusTaskId === task.id}
                             onClick={() =>
                               setDeleteTarget({
                                 kind: "task",
@@ -913,6 +1138,7 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
+              {renderTaskViewToggle()}
             </div>
 
             <div className="create-grid">
@@ -1140,6 +1366,7 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
+              {renderTaskViewToggle()}
             </div>
             {renderTaskResults(false)}
           </div>
