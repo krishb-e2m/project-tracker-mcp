@@ -21,7 +21,14 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
-    app = FastAPI(title="Project Tracker API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+    title="Project Tracker API",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
     origins = [origin.strip() for origin in settings.frontend_origin.split(",") if origin.strip()]
     app.add_middleware(
