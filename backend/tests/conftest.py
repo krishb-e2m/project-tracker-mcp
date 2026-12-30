@@ -55,8 +55,16 @@ def test_engine():
 
 @pytest.fixture()
 def db_session(test_engine):
-    """Provide a session bound to the isolated test database, rolling back uncommitted work."""
-    testing_session_local = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
+    """Provide a transaction-isolated session bound to the local *_test database."""
+    connection = test_engine.connect()
+    transaction = connection.begin()
+    testing_session_local = sessionmaker(
+        bind=connection,
+        autoflush=False,
+        autocommit=False,
+        join_transaction_mode="create_savepoint",
+    )
     with testing_session_local() as session:
         yield session
-        session.rollback()
+    transaction.rollback()
+    connection.close()
