@@ -39,21 +39,21 @@ Done and merged: S7 phone-width review, release documentation, screenshot, and C
 All three GitHub Actions jobs passed on feature/release.
 Done and merged: S8 (`feature/roles`) backend roles, membership management, safe reseeding, and transactional deletes.
 Done and merged: S9 (`feature/role-ui`) role-based admin screens and member My Tasks UI.
-Current slice: S10 (`feature/kanban`) — a table/Kanban switch for the admin Board and member My Tasks page.
+Current slice: S11 (`feature/mcp-extensions`) — MCP owner updates, confirmed deletes, read-only resources, and summary prompts.
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
 
 - S8 `feature/roles` (merged): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
 - S9 `feature/role-ui` (merged): admin Clients and Board controls, Team page, and member My Tasks UI.
-- S10 `feature/kanban` (current): Table/Kanban switch on admin Board and member My Tasks; status columns with counts; native drag and drop plus status dropdown.
-- S11: MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; resources `tracker://clients` and `tracker://team`; prompts `weekly_client_summary` and `daily_standup`.
+- S10 `feature/kanban` (merged): Table/Kanban switch on admin Board and member My Tasks; status columns with counts; native drag and drop plus status dropdown.
+- S11 `feature/mcp-extensions` (current): retain the six existing MCP tools and add `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; add resources `tracker://clients` and `tracker://team`; add prompts `weekly_client_summary` and `daily_standup`. MCP reads and writes only through the REST API, never the database. Deletes preview with `confirm=false`; descriptions require showing the preview and waiting for a clear yes before `confirm=true`. Do not add member-management tools.
 - S12: UI redesign using design skills.
 - S13: release.
 
-## MCP design (S5, S6)
+## MCP design (S5, S6, S11)
 Calls the REST API only (API_BASE_URL, MCP_API_KEY), never the database. 10s timeout, readable errors, no automatic retry on writes, small structured results. Descriptions say when to use each tool and what it returns; search asks the user when several tasks match. The compose service runs Streamable HTTP published on 127.0.0.1; Claude Desktop uses stdio from the same code via "docker compose exec -T mcp python server.py". Never print to stdout in stdio mode. MCP is not deployed.
-Only tools. No MCP resources or prompts (the weekly summary prompt is a stretch goal).
+S11 adds destructive-tool annotations and explicit preview/confirmation for every delete. `confirm=false` never deletes, even for empty records, and previews include child counts. The REST API's `calendar_week` filter supplies date-window tasks including done tasks without duplicating the service's date rules.
 
 | Tool | Use when | API call | Returns |
 |---|---|---|---|
@@ -63,11 +63,17 @@ Only tools. No MCP resources or prompts (the weekly summary prompt is a stretch 
 | create_task | adding a task; get project_id from list_projects first | POST /tasks | created task |
 | update_task_status | marking a task todo, in progress or done; search first for the id | PATCH /tasks/{id}/status | old and new status |
 | update_task_due_date | moving a date; search first for the id | PATCH /tasks/{id}/due-date | old and new date |
+| update_task_owner | assigning or unassigning a task; search first for the task id | PATCH /tasks/{id}/owner | old and new owner ids and names |
+| delete_task | deleting a task after showing its preview and receiving a clear yes | DELETE /tasks/{id}?confirm=false/true | task identity and deletion state |
+| delete_project | deleting a project after showing its preview and receiving a clear yes | DELETE /projects/{id}?confirm=false/true | project, client, task count, and deletion state |
+| delete_client | deleting a client after showing its preview and receiving a clear yes | DELETE /clients/{id}?confirm=false/true | client, project/task counts, and deletion state |
 
-The text above "Use when" and "Returns" must appear in each tool's description, because Claude chooses tools from it.
+The text above "Use when" and "Returns" must appear in each tool's description, because Claude chooses tools from it. Delete descriptions must tell Claude to show the `confirm=false` preview and wait for a clear yes before calling with `confirm=true`. No automatic retries, especially on writes.
 Inputs are typed: enums for status and due, ISO dates for due_date.
 Errors from the API (such as the list of valid client names) are passed back to Claude unchanged.
-SDK: register with @mcp.tool(); the docstring is the description and type hints become the input schema. Verify against the current official docs before coding.
+Resources: `tracker://clients` returns clients and projects; `tracker://team` returns members with active state and open/overdue counts, never password data. Counts use complete API results; a truncated result is flagged and its incomplete per-member counts are null.
+Prompts: `weekly_client_summary(client_name)` includes overdue, due-this-week, and done tasks due this week. Completion dates are not stored, so do not call the last group "completed this week". `daily_standup` groups overdue and due-this-week tasks by owner, including unassigned. Both use backend totals and state when task lists are truncated.
+SDK: use official `mcp` SDK 2.x with `MCPServer`; register tools/resources/prompts with its decorators, use typed schemas, and verify against the current official docs before coding.
 
 ## Report format
 Branch, files changed, short explanation, what you ran and results, suggested small commits (with explicit PowerShell file paths), push command, PR link if one exists, short PR description, what is unverified, questions.

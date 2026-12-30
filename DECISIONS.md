@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S9 are merged into `main` and v1.0 is tagged. S10 (`feature/kanban`) is the current mentor-requested slice, branched from updated `main`. The 29 December 2026 demo rehearsal is recorded in section 9.
+Status: S0-S10 are merged into `main` and v1.0 is tagged. S11 (`feature/mcp-extensions`) is the current mentor-requested slice, branched from updated `main`. The 29 December 2026 demo rehearsal is recorded in section 9.
 
 ## 1. What I built (2-3 lines)
 The web app lists and creates clients, projects, and tasks. Six MCP tools query projects and tasks and create or update tasks through the backend REST API.
@@ -9,6 +9,7 @@ The 29 December 2026 rehearsal confirmed the overdue count against the live boar
 S8 adds mentor-requested admin/member roles, task ownership access rules, team-member activation, and confirmed deletion endpoints. It does not add UI or change MCP behavior.
 S9 adds role-aware screens: members see and update the status of their own tasks; admins manage clients, projects, tasks, and team members through the web app.
 S10 adds a Kanban view to the admin Board and member My Tasks page, with native drag-and-drop status changes and a status dropdown fallback. It does not change the API or database.
+S11 is a mentor-requested MCP extension: it retains the six existing tools, adds owner assignment and confirmed deletion tools, two read-only JSON resources, and two prompts. The MCP server continues to use the REST API only.
 
 ## 2. Why this approach
 Chosen approach:
@@ -82,10 +83,14 @@ erDiagram
 Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. The loader is safe to run twice.
 
 ## 4. Where AI is used and how
-- S5 and S6 are implemented locally. Claude Desktop chooses among six MCP tools; the MCP server calls the REST API, and backend code applies filters, calculates counts and IST dates, and updates tasks.
-- **Tools:** `list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`. The update tools return old and new values.
+- S5, S6, and S11 are implemented locally. Claude Desktop chooses among ten MCP tools; the MCP server calls the REST API, and backend code applies filters, calculates counts and IST dates, and updates tasks.
+- **Tools:** the original six (`list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`) plus `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`.
+- Owner assignment resolves an active team-member name to the ID expected by the API. `null` unassigns. The response includes old and new IDs and names.
+- All deletes default to `confirm=false`, which returns a preview and never deletes, including for empty records. Descriptions tell Claude to show the preview and wait for a clear yes before calling with `confirm=true`; the SDK marks these tools destructive. Writes are not retried.
+- **Resources:** `tracker://clients` returns clients with projects; `tracker://team` returns members with active state and open/overdue counts, never password hashes. Counts are calculated only from complete task lists; truncated result sets mark the affected counts unavailable.
+- **Prompts:** `weekly_client_summary(client_name)` includes overdue, due-this-week, and done tasks due this week. It does not claim that done tasks were completed this week because completion dates are not stored. `daily_standup` groups overdue and due-this-week tasks by owner, including unassigned. Prompts use API totals and identify truncated lists.
 - **Plain code** does all filtering, counting, date rules, and name lookup.
-- **Checks:** the SDK generates typed input schemas. Unknown names return an error listing valid names. Tools return small structured results with totals calculated in code.
+- **Checks:** the SDK generates typed input schemas and destructive hints. Unknown names return an error listing valid names. Tools and prompts return small structured results; task totals come from the backend, and truncated lists are identified.
 - The backend makes no AI calls.
 
 ## 5. How I handled messy input
@@ -108,6 +113,7 @@ Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day t
 - S8 deletion endpoints require `confirm=true` to delete a project or client with children. A missing confirmation returns HTTP 409 with child counts and leaves the database unchanged. Confirmed deletes use one database transaction.
 - Added to the common repo structure: `mcp-server/` with its own Dockerfile.
 - The MCP HTTP endpoint is bound to localhost. Claude Desktop launches the same server code over stdio; the Inspector connects over Streamable HTTP.
+- S11's REST API support keeps date-window rules in the service: `GET /tasks?due=calendar_week` includes done tasks as well as open tasks for the weekly summary. `DELETE /tasks/{id}`, `/projects/{id}`, and `/clients/{id}` with `confirm=false` return previews without deleting; confirmed requests delete in one transaction. The web app explicitly confirms its task delete after the S11 API default changed to require confirmation.
 
 ## 7. Cost and limits
 Estimate, not measured.
@@ -119,7 +125,7 @@ Estimate, not measured.
 ## 8. What I skipped and what I'd add next
 Skipped (stretch goals or not required): remote MCP, live auto-refresh, embeddings (so no pgvector).
 
-Mentor-requested roadmap (approved): S8 backend roles and S9 admin panel/My Tasks UI are merged; S10 Kanban with table/board switch, drag and drop, and status dropdown is the current slice; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`, resources `tracker://clients` and `tracker://team`, and prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
+Mentor-requested roadmap (approved): S8 backend roles, S9 admin panel/My Tasks UI, and S10 Kanban with table/board switch, drag and drop, and status dropdown are merged; S11 adds MCP tools, resources, and prompts; S12 UI redesign with design skills; S13 release. S11 does not include adding or deactivating team members.
 
 What I'd add next: none beyond the approved roadmap.
 
