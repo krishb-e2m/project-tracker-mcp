@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S8 (`feature/roles`) — mentor-requested backend roles, membership management, and authorization. The S9-S13 roadmap is documented in [AGENTS.md](./AGENTS.md).
+- **Current slice:** S9 (`feature/role-ui`) — mentor-requested role-aware admin and member screens, based on S8 (`feature/roles`). The S10-S13 roadmap is documented in [AGENTS.md](./AGENTS.md).
 
 ## Screenshot
 
@@ -62,6 +62,10 @@ The read tools are `list_projects`, `get_overdue_tasks`, and `search_tasks`. The
 S8 is a mentor-requested backend change; it does not add or change frontend or MCP behavior. Admins and the MCP API key can use the client, project, and task endpoints. Members can list only their own tasks (including correctly scoped counts) and change only those tasks' statuses. Role and active status are read from PostgreSQL on every JWT-authenticated request, so deactivation invalidates existing tokens. The API key can list team members but only an admin JWT can create, activate, or deactivate a member.
 
 Admins and the API key can assign or unassign tasks and delete tasks, projects, and clients. Deleting a project or client with child records requires `confirm=true`; otherwise the API returns HTTP 409 with the counts and deletes nothing. Assignments to inactive members are rejected. `/auth/me` returns the signed-in user's id, name, email, and current role.
+
+## Role-based UI (S9)
+
+After login and on refresh, the app reads `/auth/me` and shows the appropriate screens. Members get only their own tasks, with All, Overdue, and Due this week filters and a status selector. Admins get the Clients and Board screens, task status/due-date/owner controls, confirmed task/project/client deletion, and a Team page for adding, deactivating, and reactivating members. The seeded admin is never offered a deactivation action. A 401 returns the user to sign-in; permission errors are shown in the page.
 
 ### Claude Desktop on Windows
 
@@ -168,7 +172,7 @@ erDiagram
     }
 ```
 
-The S8+ roadmap is mentor-requested: S9 admin panel and My Tasks UI; S10 Kanban table/board switch with drag and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
+The S8+ roadmap is mentor-requested: S8 role-based backend, S9 admin panel and My Tasks UI; S10 Kanban table/board switch with drag and status dropdown; S11 MCP tools `update_task_owner`, `delete_task`, `delete_project`, `delete_client`, resources `tracker://clients` and `tracker://team`, prompts `weekly_client_summary` and `daily_standup`; S12 UI redesign using design skills; S13 release.
 
 ## Run Tests & Lint
 

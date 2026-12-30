@@ -10,7 +10,7 @@ docs/project-context.txt, docs/brief.md (local only, excluded from git) and DECI
 ## Rules
 - Do exactly what is required, nothing more. Ask before changing the plan.
 - Build ONE slice at a time, then stop and report.
-- Branch from updated main, but do not run `git add`, `git commit`, `git push`, or merge. After finishing, provide explicit PowerShell commands that stage only the changed file paths, make small logical commits, and push the branch. I review and merge.
+- Branch from updated main unless an approved slice explicitly builds on an unmerged slice; then branch from that slice's feature branch (S9 builds from `feature/roles`). Do not run `git add`, `git commit`, `git push`, or merge. After finishing, provide explicit PowerShell commands that stage only the changed file paths, make small logical commits, and push the branch. I review and merge.
 - Never say something works unless you ran it. List what is unverified.
 - Never commit secrets. Keep .env.example, README.md, DECISIONS.md and the status below current.
 - Keep code simple; I must be able to explain every line.
@@ -37,13 +37,14 @@ Done and merged: S5 read-only MCP server with list_projects, get_overdue_tasks, 
 Done and merged: S6 adds create_task, update_task_status, and update_task_due_date MCP tools through the protected REST API, plus task status and due-date PATCH endpoints. The project owner tested S6 in Claude Desktop.
 Done and merged: S7 phone-width review, release documentation, screenshot, and CI fix. The project owner rehearsed the demo on 29 December 2026; results are recorded in DECISIONS.md section 9.
 All three GitHub Actions jobs passed on feature/release.
-Current slice: S8 (`feature/roles`) — role-based API permissions, member management, safe reseeding, and transactional deletes. It is not yet reviewed or merged.
+S8 (`feature/roles`) is implemented and pushed but remains unmerged to ship together with S9.
+Current slice: S9 (`feature/role-ui`) — role-based admin screens and member My Tasks UI. It is based on `feature/roles` and is awaiting review.
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
 
-- S8 `feature/roles`: backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
-- S9: admin panel and My Tasks UI.
+- S8 `feature/roles` (implemented): backend roles, seed, and tests. Admin and MCP API key can do everything except only an admin JWT can add, activate, or deactivate team members. Members see their own tasks and can change only their status.
+- S9 `feature/role-ui` (current): admin Clients and Board controls, Team page, and member My Tasks UI. No Kanban or redesign.
 - S10: Kanban with table/board switch, drag and drop, and status dropdown.
 - S11: MCP tools `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; resources `tracker://clients` and `tracker://team`; prompts `weekly_client_summary` and `daily_standup`.
 - S12: UI redesign using design skills.
