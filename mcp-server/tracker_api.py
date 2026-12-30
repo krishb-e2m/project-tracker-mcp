@@ -21,12 +21,30 @@ def _error_detail(body: bytes) -> str:
     return body.decode("utf-8", errors="replace").strip()
 
 
+def _confirmation_preview(body: bytes) -> dict[str, object] | None:
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    detail = payload.get("detail")
+    if (
+        isinstance(detail, dict)
+        and detail.get("confirmation_required") is True
+        and detail.get("deleted") is False
+    ):
+        return detail
+    return None
+
+
 def _request_json(
     method: str,
     path: str,
     *,
     params: dict[str, str] | None = None,
     payload: dict[str, object] | None = None,
+    allow_confirmation_preview: bool = False,
 ) -> object:
     """Call a protected backend endpoint and return its JSON response."""
     base_url = os.environ.get("API_BASE_URL", "http://backend:8000").rstrip("/")
@@ -52,7 +70,12 @@ def _request_json(
         with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             body = response.read()
     except HTTPError as exc:
-        detail = _error_detail(exc.read())
+        error_body = exc.read()
+        if exc.code == 409 and allow_confirmation_preview:
+            preview = _confirmation_preview(error_body)
+            if preview is not None:
+                return preview
+        detail = _error_detail(error_body)
         raise ToolError(detail or f"Tracker API returned HTTP {exc.code}") from exc
     except (TimeoutError, URLError) as exc:
         reason = getattr(exc, "reason", exc)
@@ -77,3 +100,13 @@ def post_json(path: str, payload: dict[str, object]) -> object:
 def patch_json(path: str, payload: dict[str, object]) -> object:
     """Call a protected backend PATCH endpoint and return its JSON response."""
     return _request_json("PATCH", path, payload=payload)
+
+
+def delete_json(path: str, params: dict[str, str]) -> object:
+    """Delete through the API, returning a safe preview response when unconfirmed."""
+    return _request_json(
+        "DELETE",
+        path,
+        params=params,
+        allow_confirmation_preview=params.get("confirm") == "false",
+    )

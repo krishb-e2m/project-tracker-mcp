@@ -21,9 +21,14 @@ async def client():
         yield connected_client
 
 
-def task_list() -> dict:
-    return {
-        "items": [
+def task_list(
+    items: list[dict] | None = None,
+    *,
+    total: int | None = None,
+    truncated: bool = False,
+) -> dict:
+    if items is None:
+        items = [
             {
                 "id": 4,
                 "title": "Homepage copy",
@@ -33,10 +38,13 @@ def task_list() -> dict:
                 "project": "Website",
                 "owner": "Aarav Mehta",
             }
-        ],
-        "total": 1,
-        "counts_per_client": {"Brightside Studio": 1},
-        "truncated": False,
+        ]
+    result_total = len(items) if total is None else total
+    return {
+        "items": items,
+        "total": result_total,
+        "counts_per_client": {"Brightside Studio": result_total} if result_total else {},
+        "truncated": truncated,
         "today": "2026-12-29",
     }
 
@@ -53,6 +61,10 @@ async def test_all_tools_have_typed_schemas_and_descriptions(client) -> None:
         "create_task",
         "update_task_status",
         "update_task_due_date",
+        "update_task_owner",
+        "delete_task",
+        "delete_project",
+        "delete_client",
     }
     assert all(
         "Use when:" in tool["description"] and "Returns:" in tool["description"]
@@ -79,6 +91,42 @@ async def test_all_tools_have_typed_schemas_and_descriptions(client) -> None:
     assert set(tool_map["update_task_due_date"]["inputSchema"]["properties"]) == {
         "task_id",
         "due_date",
+    }
+    assert set(tool_map["update_task_owner"]["inputSchema"]["properties"]) == {
+        "task_id",
+        "owner_name",
+    }
+    assert set(tool_map["delete_task"]["inputSchema"]["properties"]) == {
+        "task_id",
+        "confirm",
+    }
+    assert set(tool_map["delete_project"]["inputSchema"]["properties"]) == {
+        "project_id",
+        "confirm",
+    }
+    assert set(tool_map["delete_client"]["inputSchema"]["properties"]) == {
+        "client_name",
+        "confirm",
+    }
+    for name in ("delete_task", "delete_project", "delete_client"):
+        assert tool_map[name]["inputSchema"]["properties"]["confirm"]["default"] is False
+        assert tool_map[name]["annotations"]["destructiveHint"] is True
+        assert "show the returned preview" in tool_map[name]["description"].casefold()
+        assert "clear" in tool_map[name]["description"]
+
+
+@pytest.mark.anyio
+async def test_resources_and_prompts_are_registered(client) -> None:
+    resources = await client.list_resources()
+    prompts = await client.list_prompts()
+
+    assert {resource.uri for resource in resources.resources} == {
+        "tracker://clients",
+        "tracker://team",
+    }
+    assert {prompt.name for prompt in prompts.prompts} == {
+        "weekly_client_summary",
+        "daily_standup",
     }
 
 
@@ -252,6 +300,494 @@ async def test_update_tools_return_old_and_new_values(client, monkeypatch) -> No
 
 
 @pytest.mark.anyio
+async def test_update_task_owner_assigns_and_unassigns(client, monkeypatch) -> None:
+    members = [
+        {
+            "id": 5,
+            "name": "Aarav Mehta",
+            "email": "aarav@example.test",
+            "role": "member",
+            "is_active": True,
+            "password_hash": "must not be returned",
+        },
+        {
+            "id": 6,
+            "name": "Inactive Member",
+            "email": "inactive@example.test",
+            "role": "member",
+            "is_active": False,
+        },
+    ]
+    calls = []
+
+    def fake_get_json(path, params=None):
+        calls.append(("GET", path, params))
+        return members
+
+    def fake_patch_json(path, payload):
+        calls.append(("PATCH", path, payload))
+        owner_id = payload["owner_id"]
+        return {
+            "task_id": 4,
+            "old_owner_id": 5 if owner_id is None else None,
+            "new_owner_id": owner_id,
+        }
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    monkeypatch.setattr(tracker_api, "patch_json", fake_patch_json)
+
+    assigned = await client.call_tool(
+        "update_task_owner",
+        {"task_id": 4, "owner_name": "Aarav Mehta"},
+    )
+    unassigned = await client.call_tool(
+        "update_task_owner",
+        {"task_id": 4, "owner_name": None},
+    )
+
+    assert assigned.structured_content == {
+        "task_id": 4,
+        "old_owner_id": None,
+        "new_owner_id": 5,
+        "old_owner": None,
+        "new_owner": "Aarav Mehta",
+    }
+    assert unassigned.structured_content == {
+        "task_id": 4,
+        "old_owner_id": 5,
+        "new_owner_id": None,
+        "old_owner": "Aarav Mehta",
+        "new_owner": None,
+    }
+    assert calls == [
+        ("GET", "/team-members", None),
+        ("PATCH", "/tasks/4/owner", {"owner_id": 5}),
+        ("GET", "/team-members", None),
+        ("PATCH", "/tasks/4/owner", {"owner_id": None}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_update_task_owner_rejects_unknown_or_inactive_names(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        tracker_api,
+        "get_json",
+        lambda path, params=None: [
+            {
+                "id": 5,
+                "name": "Active Member",
+                "email": "active@example.test",
+                "role": "member",
+                "is_active": True,
+            },
+            {
+                "id": 6,
+                "name": "Inactive Member",
+                "email": "inactive@example.test",
+                "role": "member",
+                "is_active": False,
+            },
+        ],
+    )
+    patches = []
+    monkeypatch.setattr(
+        tracker_api,
+        "patch_json",
+        lambda path, payload: patches.append((path, payload)),
+    )
+
+    result = await client.call_tool(
+        "update_task_owner",
+        {"task_id": 4, "owner_name": "Inactive Member"},
+    )
+
+    assert result.is_error
+    assert "Valid active owners: Active Member" in result.content[0].text
+    assert patches == []
+
+
+@pytest.mark.anyio
+async def test_delete_tools_return_previews_without_confirming(client, monkeypatch) -> None:
+    previews = {
+        "/tasks/4": {
+            "task_id": 4,
+            "title": "Homepage copy",
+            "client": "Brightside Studio",
+            "project": "Website",
+            "confirmation_required": True,
+            "deleted": False,
+        },
+        "/projects/3": {
+            "project_id": 3,
+            "name": "Website",
+            "client": "Brightside Studio",
+            "tasks": 2,
+            "confirmation_required": True,
+            "deleted": False,
+        },
+        "/clients/1": {
+            "client_id": 1,
+            "name": "Brightside Studio",
+            "projects": 3,
+            "tasks": 15,
+            "confirmation_required": True,
+            "deleted": False,
+        },
+    }
+    calls = []
+
+    def fake_get_json(path, params=None):
+        assert path == "/clients"
+        return [{"id": 1, "name": "Brightside Studio"}]
+
+    def fake_delete_json(path, params):
+        calls.append((path, params))
+        return previews[path]
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    monkeypatch.setattr(tracker_api, "delete_json", fake_delete_json)
+
+    results = [
+        await client.call_tool("delete_task", {"task_id": 4}),
+        await client.call_tool("delete_project", {"project_id": 3}),
+        await client.call_tool("delete_client", {"client_name": "Brightside Studio"}),
+    ]
+
+    assert [result.structured_content for result in results] == list(previews.values())
+    assert calls == [
+        ("/tasks/4", {"confirm": "false"}),
+        ("/projects/3", {"confirm": "false"}),
+        ("/clients/1", {"confirm": "false"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_delete_tools_confirm_only_when_requested(client, monkeypatch) -> None:
+    results = {
+        "/tasks/4": {
+            "task_id": 4,
+            "title": "Homepage copy",
+            "client": "Brightside Studio",
+            "project": "Website",
+            "confirmation_required": False,
+            "deleted": True,
+        },
+        "/projects/3": {
+            "project_id": 3,
+            "name": "Website",
+            "client": "Brightside Studio",
+            "tasks": 2,
+            "confirmation_required": False,
+            "deleted": True,
+        },
+        "/clients/1": {
+            "client_id": 1,
+            "name": "Brightside Studio",
+            "projects": 3,
+            "tasks": 15,
+            "confirmation_required": False,
+            "deleted": True,
+        },
+    }
+    calls = []
+    monkeypatch.setattr(
+        tracker_api,
+        "get_json",
+        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+    )
+
+    def fake_delete_json(path, params):
+        calls.append((path, params))
+        return results[path]
+
+    monkeypatch.setattr(tracker_api, "delete_json", fake_delete_json)
+
+    await client.call_tool("delete_task", {"task_id": 4, "confirm": True})
+    await client.call_tool("delete_project", {"project_id": 3, "confirm": True})
+    await client.call_tool(
+        "delete_client",
+        {"client_name": "Brightside Studio", "confirm": True},
+    )
+
+    assert calls == [
+        ("/tasks/4", {"confirm": "true"}),
+        ("/projects/3", {"confirm": "true"}),
+        ("/clients/1", {"confirm": "true"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_delete_client_unknown_name_lists_valid_names(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        tracker_api,
+        "get_json",
+        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+    )
+    delete_calls = []
+    monkeypatch.setattr(
+        tracker_api,
+        "delete_json",
+        lambda path, params: delete_calls.append((path, params)),
+    )
+
+    result = await client.call_tool(
+        "delete_client",
+        {"client_name": "Unknown Studio"},
+    )
+
+    assert result.is_error
+    assert "Valid clients: Brightside Studio" in result.content[0].text
+    assert delete_calls == []
+
+
+@pytest.mark.anyio
+async def test_clients_resource_includes_projects(client, monkeypatch) -> None:
+    def fake_get_json(path, params=None):
+        if path == "/clients":
+            return [
+                {"id": 1, "name": "Brightside Studio"},
+                {"id": 2, "name": "Cedar & Co"},
+            ]
+        return [
+            {"id": 3, "name": "Website", "client": "Brightside Studio"},
+            {"id": 4, "name": "Email", "client": "Cedar & Co"},
+        ]
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.read_resource("tracker://clients")
+    content = json.loads(result.contents[0].text)
+
+    assert content == {
+        "clients": [
+            {
+                "id": 1,
+                "name": "Brightside Studio",
+                "projects": [{"id": 3, "name": "Website"}],
+            },
+            {
+                "id": 2,
+                "name": "Cedar & Co",
+                "projects": [{"id": 4, "name": "Email"}],
+            },
+        ]
+    }
+
+
+@pytest.mark.anyio
+async def test_team_resource_counts_and_excludes_password_data(client, monkeypatch) -> None:
+    def fake_get_json(path, params=None):
+        if path == "/team-members":
+            return [
+                {
+                    "id": 5,
+                    "name": "Aarav Mehta",
+                    "email": "aarav@example.test",
+                    "role": "member",
+                    "is_active": True,
+                    "password_hash": "must not be returned",
+                },
+                {
+                    "id": 6,
+                    "name": "Inactive Member",
+                    "email": "inactive@example.test",
+                    "role": "member",
+                    "is_active": False,
+                },
+            ]
+        return task_list()
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.read_resource("tracker://team")
+    serialized = result.contents[0].text
+    content = json.loads(serialized)
+
+    assert content["today"] == "2026-12-29"
+    assert content["open_task_counts_truncated"] is False
+    assert content["overdue_task_counts_truncated"] is False
+    assert content["members"] == [
+        {
+            "id": 5,
+            "name": "Aarav Mehta",
+            "email": "aarav@example.test",
+            "role": "member",
+            "is_active": True,
+            "open_task_count": 1,
+            "overdue_task_count": 1,
+        },
+        {
+            "id": 6,
+            "name": "Inactive Member",
+            "email": "inactive@example.test",
+            "role": "member",
+            "is_active": False,
+            "open_task_count": 0,
+            "overdue_task_count": 0,
+        },
+    ]
+    assert "password_hash" not in serialized
+
+
+@pytest.mark.anyio
+async def test_team_resource_omits_incomplete_counts_when_tasks_truncate(
+    client, monkeypatch
+) -> None:
+    def fake_get_json(path, params=None):
+        if path == "/team-members":
+            return [
+                {
+                    "id": 5,
+                    "name": "Aarav Mehta",
+                    "email": "aarav@example.test",
+                    "role": "member",
+                    "is_active": True,
+                }
+            ]
+        return task_list(total=250, truncated=True)
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.read_resource("tracker://team")
+    content = json.loads(result.contents[0].text)
+
+    assert content["open_task_counts_truncated"] is True
+    assert content["overdue_task_counts_truncated"] is True
+    assert content["members"][0]["open_task_count"] is None
+    assert content["members"][0]["overdue_task_count"] is None
+
+
+@pytest.mark.anyio
+async def test_weekly_client_summary_includes_done_due_this_week(client, monkeypatch) -> None:
+    overdue_task = {
+        "id": 5,
+        "title": "Overdue follow-up",
+        "status": "todo",
+        "due_date": "2026-12-28",
+        "client": "Brightside Studio",
+        "project": "Website",
+        "owner": "Aarav Mehta",
+    }
+    due_task = {
+        **overdue_task,
+        "id": 6,
+        "title": "Current week work",
+        "status": "in_progress",
+        "due_date": "2026-12-30",
+    }
+    done_task = {
+        **overdue_task,
+        "id": 7,
+        "title": "Due this week but done",
+        "status": "done",
+        "due_date": "2026-12-31",
+    }
+    calls = []
+
+    def fake_get_json(path, params=None):
+        calls.append((path, params))
+        if path == "/clients":
+            return [{"id": 1, "name": "Brightside Studio"}]
+        if params["due"] == "overdue":
+            return task_list([overdue_task], total=80, truncated=True)
+        if params["due"] == "this_week":
+            return task_list([due_task])
+        return task_list([done_task])
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.get_prompt(
+        "weekly_client_summary",
+        {"client_name": "brightside studio"},
+    )
+    text = result.messages[0].content.text
+
+    assert "#5 Overdue follow-up" in text
+    assert "#6 Current week work" in text
+    assert "#7 Due this week but done" in text
+    assert "Done tasks due this week (completion dates are not stored" in text
+    assert "The task list is truncated; showing 1 of 80." in text
+    assert "completed this week" not in text.casefold()
+    assert calls == [
+        ("/clients", None),
+        ("/tasks", {"client": "Brightside Studio", "due": "overdue", "limit": "50"}),
+        ("/tasks", {"client": "Brightside Studio", "due": "this_week", "limit": "50"}),
+        (
+            "/tasks",
+            {
+                "client": "Brightside Studio",
+                "status": "done",
+                "due": "calendar_week",
+                "limit": "50",
+            },
+        ),
+    ]
+
+
+@pytest.mark.anyio
+async def test_weekly_client_summary_unknown_name_lists_valid_names(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        tracker_api,
+        "get_json",
+        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+    )
+
+    result = await client.get_prompt(
+        "weekly_client_summary",
+        {"client_name": "Unknown Studio"},
+    )
+    assert "Unknown client 'Unknown Studio'" in result.messages[0].content.text
+    assert "Valid clients: Brightside Studio" in result.messages[0].content.text
+
+
+@pytest.mark.anyio
+async def test_daily_standup_groups_unassigned_tasks_and_reports_truncation(
+    client, monkeypatch
+) -> None:
+    overdue_tasks = [
+        {
+            "id": 5,
+            "title": "Overdue assigned",
+            "status": "todo",
+            "due_date": "2026-12-28",
+            "client": "Brightside Studio",
+            "project": "Website",
+            "owner": "Aarav Mehta",
+        },
+        {
+            "id": 6,
+            "title": "Overdue unassigned",
+            "status": "in_progress",
+            "due_date": "2026-12-28",
+            "client": "Brightside Studio",
+            "project": "Website",
+            "owner": None,
+        },
+    ]
+    week_tasks = [
+        {
+            **overdue_tasks[0],
+            "id": 7,
+            "title": "This week task",
+            "due_date": "2026-12-31",
+        }
+    ]
+
+    def fake_get_json(path, params=None):
+        return task_list(
+            overdue_tasks if params["due"] == "overdue" else week_tasks,
+            total=210 if params["due"] == "overdue" else 1,
+            truncated=params["due"] == "overdue",
+        )
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.get_prompt("daily_standup", {})
+    text = result.messages[0].content.text
+
+    assert "Overdue: 210 task(s)." in text
+    assert "task list is truncated; showing 2 of 210; owner groups are incomplete" in text
+    assert "Aarav Mehta:" in text
+    assert "Unassigned:" in text
+    assert "#7 This week task" in text
+
+
+@pytest.mark.anyio
 async def test_backend_errors_are_returned_as_tool_errors(client, monkeypatch) -> None:
     def fail_with_api_error(path, params=None):
         raise ToolError("Unknown client. Valid clients: Brightside Studio")
@@ -345,7 +881,47 @@ def test_write_requests_use_json_auth_and_timeout(
     }
 
 
-@pytest.mark.parametrize("request_json", [tracker_api.post_json, tracker_api.patch_json])
+def test_delete_json_returns_confirmation_preview(monkeypatch) -> None:
+    captured = {}
+    preview = {
+        "task_id": 4,
+        "title": "Homepage copy",
+        "client": "Brightside Studio",
+        "project": "Website",
+        "confirmation_required": True,
+        "deleted": False,
+    }
+
+    def preview_response(request, timeout):
+        captured["method"] = request.get_method()
+        captured["url"] = request.full_url
+        captured["timeout"] = timeout
+        raise HTTPError(
+            request.full_url,
+            409,
+            "Conflict",
+            {},
+            io.BytesIO(json.dumps({"detail": preview}).encode()),
+        )
+
+    monkeypatch.setenv("API_BASE_URL", "http://api.example/")
+    monkeypatch.setenv("MCP_API_KEY", "test-key")
+    monkeypatch.setattr(tracker_api, "urlopen", preview_response)
+
+    result = tracker_api.delete_json("/tasks/4", {"confirm": "false"})
+
+    assert result == preview
+    assert captured == {
+        "method": "DELETE",
+        "url": "http://api.example/tasks/4?confirm=false",
+        "timeout": 10,
+    }
+
+
+@pytest.mark.parametrize(
+    "request_json",
+    [tracker_api.post_json, tracker_api.patch_json, tracker_api.delete_json],
+)
 def test_write_requests_do_not_retry_timeouts(monkeypatch, request_json) -> None:
     attempts = 0
 
