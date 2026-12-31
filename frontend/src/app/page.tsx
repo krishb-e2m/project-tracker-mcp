@@ -1,12 +1,32 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
+  DragEvent,
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ApiError,
   clearStoredToken,
   ClientItem,
+  createClient,
+  createProject,
+  createTeamMember,
+  createTask,
+  CurrentUser,
+  deleteClient,
+  deleteProject,
+  deleteTask,
   DueFilter,
   fetchClients,
+  fetchCurrentUser,
+  fetchProjects,
   fetchTasks,
+  fetchTeamMembers,
   fetchTeams,
   getStoredToken,
   login,
@@ -16,6 +36,10 @@ import {
   TaskStatus,
   TeamItem,
   TeamMemberItem,
+  UNAUTHORIZED_EVENT,
+  updateTaskDueDate,
+  updateTaskOwner,
+  updateTaskStatus,
   updateTeamMember,
   UnauthorizedError,
   UserRole,
@@ -23,6 +47,14 @@ import {
 
 type Screen = "clients" | "board" | "my-tasks" | "review" | "team";
 type TaskView = "table" | "kanban";
+
+type DeleteTarget = {
+  kind: "task" | "project" | "client";
+  id: number;
+  label: string;
+  context: string;
+  counts?: { projects?: number; tasks: number };
+};
 
 const ROLE_LABELS: Record<UserRole, string> = {
   admin: "Admin",
@@ -67,7 +99,9 @@ function isUserRole(value: string): value is UserRole {
 
 export default function HomePage() {
   const [authenticated, setAuthenticated] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [checkingSession, setCheckingSession] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -77,10 +111,14 @@ export default function HomePage() {
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [clientsLoading, setClientsLoading] = useState<boolean>(false);
   const [clientsError, setClientsError] = useState<string | null>(null);
+  const [newClientName, setNewClientName] = useState<string>("");
+  const [creatingClient, setCreatingClient] = useState<boolean>(false);
+  const [createClientError, setCreateClientError] = useState<string | null>(null);
 
   const [selectedClient, setSelectedClient] = useState<string>("");
   const [selectedTeam, setSelectedTeam] = useState<string>("");
   const [dueFilter, setDueFilter] = useState<DueFilter>("all");
+  const [taskView, setTaskView] = useState<TaskView>("table");
   const [taskData, setTaskData] = useState<TaskListResponse | null>(null);
   const [tasksLoading, setTasksLoading] = useState<boolean>(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -185,6 +223,7 @@ export default function HomePage() {
   const handleUnauthorized = useCallback((message: string) => {
     clearStoredToken();
     setAuthenticated(false);
+    setCurrentUser(null);
     setClients([]);
     setTeams([]);
     setTaskData(null);
@@ -202,7 +241,6 @@ export default function HomePage() {
     try {
       const list = await fetchClients();
       setClients(list);
-      setAuthenticated(true);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized(err.message);
@@ -211,7 +249,6 @@ export default function HomePage() {
       }
     } finally {
       setClientsLoading(false);
-      setCheckingSession(false);
     }
   }, [handleUnauthorized]);
 
@@ -219,6 +256,7 @@ export default function HomePage() {
     async (clientName: string, due: DueFilter, teamName?: string) => {
       setTasksLoading(true);
       setTasksError(null);
+      setStatusUpdateError(null);
       try {
         const data = await fetchTasks({
           client: clientName || undefined,
@@ -307,28 +345,47 @@ export default function HomePage() {
   }, [handleUnauthorized]);
 
   useEffect(() => {
-    const token = getStoredToken();
-    const check = token
-      ? fetchClients().then((list) => {
-        setClients(list);
-        setAuthenticated(true);
-        setClientsError(null);
-      })
-      : Promise.resolve();
+    const onUnauthorized = () => handleUnauthorized("Session expired. Please sign in again.");
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [handleUnauthorized]);
 
-    check
-      .catch((err) => {
+  useEffect(() => {
+    let cancelled = false;
+
+    async function restoreSession() {
+      if (!getStoredToken()) {
+        setCheckingSession(false);
+        return;
+      }
+      try {
+        const user = await fetchCurrentUser();
+        if (cancelled) return;
+        setCurrentUser(user);
+        setAuthenticated(true);
+        setSessionError(null);
+        if (user.role === "admin") {
+          setScreen("clients");
+          await loadClients();
+        } else {
+          setScreen("my-tasks");
+        }
+      } catch (err) {
         if (err instanceof UnauthorizedError) {
           handleUnauthorized(err.message);
         } else {
-          setAuthenticated(true);
-          setClientsError(err instanceof Error ? err.message : "Failed to load clients");
+          setSessionError(err instanceof Error ? err.message : "Failed to verify your account");
         }
-      })
-      .finally(() => {
-        setCheckingSession(false);
-      });
-  }, [handleUnauthorized]);
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    }
+
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [handleUnauthorized, loadClients, loadTasks]);
 
   useEffect(() => {
     if (!authenticated || (screen !== "board" && screen !== "my-tasks")) return;
@@ -366,12 +423,15 @@ export default function HomePage() {
     event.preventDefault();
     setSubmitting(true);
     setLoginError(null);
+    setSessionError(null);
     try {
       await login(email, password);
+      const user = await fetchCurrentUser();
       setPassword("");
+      setCurrentUser(user);
       setAuthenticated(true);
-      setScreen("clients");
-      await loadClients();
+      setScreen(user.role === "admin" ? "clients" : "my-tasks");
+      if (user.role === "admin") await loadClients();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "Sign in failed");
     } finally {
@@ -382,19 +442,25 @@ export default function HomePage() {
   function handleLogout() {
     clearStoredToken();
     setAuthenticated(false);
+    setCurrentUser(null);
     setClients([]);
     setTeams([]);
     setTaskData(null);
     setReviewData(null);
+    setProjects([]);
+    setTeamMembers([]);
     setSelectedClient("");
     setSelectedTeam("");
     setDueFilter("all");
+    setTaskView("table");
     setStatusNotice(null);
     setLoginError(null);
   }
 
   function openBoard(clientName: string) {
     setSelectedClient(clientName);
+    setNewProjectClient(clientName);
+    setNewTaskProjectId("");
     setScreen("board");
   }
 
@@ -806,10 +872,9 @@ export default function HomePage() {
 
     function statusOptionsForTask(task: TaskItem): TaskStatus[] {
       const allowed = task.allowed_statuses;
-      const ordered = TASK_COLUMNS.map((c) => c.status).filter(
+      return TASK_COLUMNS.map((c) => c.status).filter(
         (s) => s === task.status || allowed.includes(s)
       );
-      return ordered;
     }
 
     function renderKanbanCard(task: TaskItem) {
@@ -854,9 +919,7 @@ export default function HomePage() {
             </div>
             <div>
               <dt>Due</dt>
-              <dd
-                className={`task-date ${isOverdue ? "overdue-date" : ""}`}
-              >
+              <dd className={`task-date ${isOverdue ? "overdue-date" : ""}`}>
                 {task.due_date}
               </dd>
             </div>
@@ -1142,10 +1205,23 @@ export default function HomePage() {
 
   if (checkingSession) {
     return (
-      <main className="container container-narrow">
-        <section className="card">
-          <h1>Project Tracker</h1>
-          <div className="status-box">Checking session...</div>
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="brand-copy">
+              <strong>Project Tracker</strong>
+              <small>Client workspace</small>
+            </span>
+          </div>
+          <div className="status-box loading-box" role="status" aria-live="polite">
+            <span className="loading-indicator" aria-hidden="true" />
+            Checking your session...
+          </div>
         </section>
       </main>
     );
@@ -1153,14 +1229,40 @@ export default function HomePage() {
 
   if (!authenticated) {
     return (
-      <main className="container container-narrow">
-        <section className="card">
-          <h1>Project Tracker</h1>
-          <p className="subtitle">Sign in with your team member account.</p>
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="brand-copy">
+              <strong>Project Tracker</strong>
+              <small>Client workspace</small>
+            </span>
+          </div>
+          <div className="auth-intro">
+            <p className="eyebrow">Team sign in</p>
+            <h1>Welcome back</h1>
+            <p className="subtitle">Sign in with your team member account.</p>
+          </div>
 
           {loginError && (
             <div className="status-box status-error" role="alert">
               {loginError}
+            </div>
+          )}
+          {sessionError && (
+            <div className="status-box status-error" role="alert">
+              {sessionError}{" "}
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => window.location.reload()}
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -1251,12 +1353,34 @@ export default function HomePage() {
               <small>{currentUser ? ROLE_LABELS[currentUser.role] : ""}</small>
             </span>
           </div>
-        </div>
+          <span className="mobile-user-label">
+            {currentUser?.name}
+          </span>
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={handleLogout}
+          >
+            Log out
+          </button>
+        </header>
+        {renderPrimaryNavigation("mobile-nav")}
 
-        {screen === "clients" && (
-          <div>
+        <div className="workspace-content">
+          <header className="page-heading">
+            <div>
+              <p className="eyebrow">
+                {currentUser?.role === "admin" ? "Account management" : "Your workspace"}
+              </p>
+              <h1>{pageTitle[screen]}</h1>
+              <p className="page-description">{pageDescription[screen]}</p>
+            </div>
+          </header>
+
+          <section className="content-panel">
+        {currentUser?.role === "admin" && screen === "clients" && (
+          <div className="clients-screen">
             <div className="toolbar">
-              <h2>Clients</h2>
               <button
                 type="button"
                 className="button"
@@ -1266,7 +1390,37 @@ export default function HomePage() {
               </button>
             </div>
 
-            {clientsLoading && <div className="status-box">Loading clients...</div>}
+            <section className="create-panel">
+              <h2>Create client</h2>
+              <form className="form-stack" onSubmit={(e) => void handleCreateClient(e)}>
+                <div className="field">
+                  <label htmlFor="new-client-name">Client name</label>
+                  <input
+                    id="new-client-name"
+                    value={newClientName}
+                    onChange={(e) => setNewClientName(e.target.value)}
+                    maxLength={200}
+                    required
+                    disabled={creatingClient}
+                  />
+                </div>
+                {createClientError && (
+                  <div className="status-box status-error" role="alert">
+                    {createClientError}
+                  </div>
+                )}
+                <button type="submit" className="button" disabled={creatingClient}>
+                  {creatingClient ? "Saving..." : "Create client"}
+                </button>
+              </form>
+            </section>
+
+            {clientsLoading && (
+              <div className="status-box loading-box" role="status" aria-live="polite">
+                <span className="loading-indicator" aria-hidden="true" />
+                Loading clients...
+              </div>
+            )}
 
             {!clientsLoading && clientsError && (
               <div className="status-box status-error" role="alert">
@@ -1282,39 +1436,61 @@ export default function HomePage() {
             )}
 
             {!clientsLoading && !clientsError && clients.length === 0 && (
-              <div className="status-box">No clients found.</div>
+              <div className="status-box empty-state">
+                <strong>No clients yet.</strong>
+                <span>Create a client to start organizing project work.</span>
+              </div>
             )}
 
             {!clientsLoading && !clientsError && clients.length > 0 && (
               <div className="client-grid">
                 {clients.map((client) => (
-                  <button
-                    key={client.id}
-                    type="button"
-                    className="client-card"
-                    onClick={() => openBoard(client.name)}
-                  >
-                    <strong>{client.name}</strong>
-                    <span className="client-card-hint">Open board &rarr;</span>
-                  </button>
+                  <div key={client.id} className="client-card">
+                    <button
+                      type="button"
+                      className="client-card-open"
+                      onClick={() => openBoard(client.name)}
+                    >
+                      <strong>{client.name}</strong>
+                      <span className="client-card-hint">Open board</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-danger button-small"
+                      onClick={() =>
+                        openDeleteDialog({
+                          kind: "client",
+                          id: client.id,
+                          label: client.name,
+                          context: "This also removes every project and task belonging to the client.",
+                        })
+                      }
+                    >
+                      Delete client
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         )}
 
-        {screen === "board" && (
-          <div>
+        {currentUser?.role === "admin" && screen === "board" && (
+          <div className="board-screen">
             <div className="toolbar">
-              <div className="toolbar-group">
-                <label htmlFor="client-select" className="subtitle" style={{ margin: 0 }}>
+              <div className="toolbar-group client-filter-group">
+                <label htmlFor="client-select" className="toolbar-label">
                   Client:
                 </label>
                 <select
                   id="client-select"
                   className="select"
                   value={selectedClient}
-                  onChange={(e) => setSelectedClient(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedClient(e.target.value);
+                    setNewProjectClient(e.target.value);
+                    setNewTaskProjectId("");
+                  }}
                 >
                   <option value="">All clients</option>
                   {clients.map((c) => (
@@ -1355,35 +1531,85 @@ export default function HomePage() {
                   <button
                     key={value}
                     type="button"
-                    className={`button button-secondary ${dueFilter === value ? "button-active" : ""
-                      }`}
+                    className={`button button-secondary ${
+                      dueFilter === value ? "button-active" : ""
+                    }`}
+                    aria-pressed={dueFilter === value}
                     onClick={() => setDueFilter(value)}
                   >
                     {label}
                   </button>
                 ))}
               </div>
+              {renderTaskViewToggle()}
             </div>
 
-            {tasksLoading && <div className="status-box">Loading tasks...</div>}
+            {renderTaskResults(true)}
 
-            {!tasksLoading && tasksError && (
-              <div className="status-box status-error" role="alert">
-                {tasksError}
-              </div>
-            )}
+            <div className="create-grid">
+              <section className="create-panel">
+                <h2>Create project</h2>
+                <form className="form-stack" onSubmit={(e) => void handleCreateProject(e)}>
+                  {selectedClient ? (
+                    <p className="meta">Client: {selectedClient}</p>
+                  ) : (
+                    <div className="field">
+                      <label htmlFor="new-project-client">Client</label>
+                      <select
+                        id="new-project-client"
+                        className="select"
+                        value={newProjectClient}
+                        onChange={(e) => setNewProjectClient(e.target.value)}
+                        required
+                        disabled={creatingProject}
+                      >
+                        <option value="">Choose a client</option>
+                        {clients.map((client) => (
+                          <option key={client.id} value={client.name}>
+                            {client.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="new-project-name">Project name</label>
+                    <input
+                      id="new-project-name"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      maxLength={200}
+                      required
+                      disabled={creatingProject}
+                    />
+                  </div>
+                  {createProjectError && (
+                    <div className="status-box status-error" role="alert">
+                      {createProjectError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="button"
+                    disabled={creatingProject || optionsLoading}
+                  >
+                    {creatingProject ? "Saving..." : "Create project"}
+                  </button>
+                </form>
+              </section>
 
-            {!tasksLoading && !tasksError && taskData && (
-              <>
-                <p className="meta" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
-                  Total matching tasks: <strong>{taskData.total}</strong> &middot; Today (IST):{" "}
-                  {taskData.today}
-                </p>
-
-                {taskData.truncated && (
-                  <div className="status-box status-warn" role="status">
-                    Showing the first {taskData.items.length} of {taskData.total} matching tasks
-                    (limit 200). Filter by client or due date to narrow results.
+              <section className="create-panel">
+                <h2>Create task</h2>
+                {optionsError && (
+                  <div className="status-box status-error" role="alert">
+                    {optionsError}{" "}
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() => void loadBoardOptions()}
+                    >
+                      Retry
+                    </button>
                   </div>
                 )}
                 <form className="form-stack" onSubmit={(e) => void handleCreateTask(e)}>
@@ -1924,7 +2150,75 @@ export default function HomePage() {
             )}
           </div>
         )}
-      </section>
-    </main>
+          </section>
+        </div>
+      </main>
+
+      {deleteTarget && (
+        <div className="dialog-backdrop">
+          <section
+            className="delete-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-dialog-title"
+            aria-describedby="delete-dialog-context"
+            onKeyDown={handleDeleteDialogKeyDown}
+          >
+            <h2 id="delete-dialog-title">
+              {deleteTarget.counts ? "Confirm permanent deletion" : `Delete ${deleteTarget.kind}?`}
+            </h2>
+            <p>
+              <strong>{deleteTarget.label}</strong>
+            </p>
+            <p id="delete-dialog-context">{deleteTarget.context}</p>
+            {deleteTarget.counts && (
+              <ul>
+                {deleteTarget.counts.projects !== undefined && (
+                  <li>{deleteTarget.counts.projects} project(s)</li>
+                )}
+                <li>{deleteTarget.counts.tasks} task(s)</li>
+              </ul>
+            )}
+            {(deleteTarget.kind === "client" || deleteTarget.kind === "project") &&
+              !deleteTarget.counts && (
+                <p className="meta">
+                  You will review the exact child counts before any records with contents are
+                  deleted.
+                </p>
+              )}
+            {deleteError && (
+              <div className="status-box status-error" role="alert">
+                {deleteError}
+              </div>
+            )}
+            <div className="dialog-actions">
+              <button
+                ref={deleteDialogCancelRef}
+                type="button"
+                className="button button-secondary"
+                disabled={deleting}
+                onClick={closeDeleteDialog}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                disabled={deleting}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deleting
+                  ? "Deleting..."
+                  : deleteTarget.counts
+                    ? "Delete permanently"
+                    : deleteTarget.kind === "task"
+                      ? "Delete task"
+                      : "Continue"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
   );
 }
