@@ -1,18 +1,28 @@
 import io
 import json
+import time
 from urllib.error import HTTPError, URLError
 
+import anyio
 import pytest
 from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
+from starlette.testclient import TestClient
 
 import server
 import tracker_api
+
+TEST_KEY = "ptm_test_stdio_key"
 
 
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def stdio_personal_key(monkeypatch):
+    monkeypatch.setenv("MCP_PERSONAL_KEY", TEST_KEY)
 
 
 @pytest.fixture
@@ -77,6 +87,7 @@ async def test_all_tools_have_typed_schemas_and_descriptions(client) -> None:
         "owner_name",
         "status",
         "due",
+        "pending_review",
     }
     assert '"todo"' in json.dumps(search_schema["properties"]["status"])
     assert '"qa"' in json.dumps(search_schema["properties"]["status"])
@@ -135,8 +146,8 @@ async def test_resources_and_prompts_are_registered(client) -> None:
 async def test_list_projects_returns_project_ids_and_client_filter(client, monkeypatch) -> None:
     calls = []
 
-    def fake_get_json(path, params=None):
-        calls.append((path, params))
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, params, token))
         return [
             {"id": 3, "name": "Website", "client": "Brightside Studio", "created_at": "ignored"}
         ]
@@ -144,7 +155,7 @@ async def test_list_projects_returns_project_ids_and_client_filter(client, monke
     monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
     result = await client.call_tool("list_projects", {"client_name": "Brightside Studio"})
 
-    assert calls == [("/projects", {"client": "Brightside Studio"})]
+    assert calls == [("/projects", {"client": "Brightside Studio"}, TEST_KEY)]
     assert result.structured_content == {
         "total": 1,
         "projects": [{"id": 3, "name": "Website", "client": "Brightside Studio"}],
@@ -155,14 +166,14 @@ async def test_list_projects_returns_project_ids_and_client_filter(client, monke
 async def test_get_overdue_tasks_returns_counts_and_tasks(client, monkeypatch) -> None:
     calls = []
 
-    def fake_get_json(path, params=None):
-        calls.append((path, params))
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, params, token))
         return task_list()
 
     monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
     result = await client.call_tool("get_overdue_tasks", {})
 
-    assert calls == [("/tasks", {"due": "overdue"})]
+    assert calls == [("/tasks", {"due": "overdue"}, TEST_KEY)]
     assert result.structured_content == {
         "today": "2026-12-29",
         "total": 1,
@@ -176,8 +187,8 @@ async def test_get_overdue_tasks_returns_counts_and_tasks(client, monkeypatch) -
 async def test_search_tasks_maps_filters_and_returns_task_ids(client, monkeypatch) -> None:
     calls = []
 
-    def fake_get_json(path, params=None):
-        calls.append((path, params))
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, params, token))
         return task_list()
 
     monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
@@ -202,6 +213,7 @@ async def test_search_tasks_maps_filters_and_returns_task_ids(client, monkeypatc
                 "status": "todo",
                 "due": "this_week",
             },
+            TEST_KEY,
         )
     ]
     assert result.structured_content == {
@@ -212,11 +224,43 @@ async def test_search_tasks_maps_filters_and_returns_task_ids(client, monkeypatc
 
 
 @pytest.mark.anyio
+async def test_search_tasks_supports_owner_me_and_pending_review(client, monkeypatch) -> None:
+    calls = []
+
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, params, token))
+        if path == "/auth/me":
+            return {
+                "id": 2,
+                "name": "Aarav Mehta",
+                "email": "aarav@e2m.example",
+                "role": "ai_engineer",
+            }
+        return task_list()
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    result = await client.call_tool(
+        "search_tasks",
+        {"owner_name": "me", "pending_review": True},
+    )
+
+    assert calls == [
+        ("/auth/me", None, TEST_KEY),
+        (
+            "/tasks",
+            {"owner": "Aarav Mehta", "pending_review": "true"},
+            TEST_KEY,
+        ),
+    ]
+    assert result.structured_content["total"] == 1
+
+
+@pytest.mark.anyio
 async def test_create_task_maps_owner_and_returns_created_task(client, monkeypatch) -> None:
     calls = []
 
-    def fake_post_json(path, payload):
-        calls.append((path, payload))
+    def fake_post_json(path, payload, *, token):
+        calls.append((path, payload, token))
         return {
             "id": 8,
             "title": "New homepage task",
@@ -247,6 +291,7 @@ async def test_create_task_maps_owner_and_returns_created_task(client, monkeypat
                 "due_date": "2027-01-10",
                 "owner": "Aarav Mehta",
             },
+            TEST_KEY,
         )
     ]
     assert result.structured_content == {
@@ -264,10 +309,16 @@ async def test_create_task_maps_owner_and_returns_created_task(client, monkeypat
 async def test_update_tools_return_old_and_new_values(client, monkeypatch) -> None:
     calls = []
 
-    def fake_patch_json(path, payload):
-        calls.append((path, payload))
+    def fake_patch_json(path, payload, *, token):
+        calls.append((path, payload, token))
         if path.endswith("/status"):
-            return {"task_id": 4, "old_status": "todo", "new_status": "done"}
+            return {
+                "task_id": 4,
+                "old_status": "todo",
+                "new_status": "qa",
+                "redirected_to_qa": True,
+                "message": "Sent to QA instead of done.",
+            }
         return {
             "task_id": 4,
             "old_due_date": "2027-01-10",
@@ -285,13 +336,15 @@ async def test_update_tools_return_old_and_new_values(client, monkeypatch) -> No
     )
 
     assert calls == [
-        ("/tasks/4/status", {"status": "done"}),
-        ("/tasks/4/due-date", {"due_date": "2027-01-12"}),
+        ("/tasks/4/status", {"status": "done"}, TEST_KEY),
+        ("/tasks/4/due-date", {"due_date": "2027-01-12"}, TEST_KEY),
     ]
     assert status_result.structured_content == {
         "task_id": 4,
         "old_status": "todo",
-        "new_status": "done",
+        "new_status": "qa",
+        "redirected_to_qa": True,
+        "message": "Sent to QA instead of done.",
     }
     assert due_date_result.structured_content == {
         "task_id": 4,
@@ -321,12 +374,12 @@ async def test_update_task_owner_assigns_and_unassigns(client, monkeypatch) -> N
     ]
     calls = []
 
-    def fake_get_json(path, params=None):
-        calls.append(("GET", path, params))
+    def fake_get_json(path, params=None, *, token):
+        calls.append(("GET", path, params, token))
         return members
 
-    def fake_patch_json(path, payload):
-        calls.append(("PATCH", path, payload))
+    def fake_patch_json(path, payload, *, token):
+        calls.append(("PATCH", path, payload, token))
         owner_id = payload["owner_id"]
         return {
             "task_id": 4,
@@ -361,10 +414,10 @@ async def test_update_task_owner_assigns_and_unassigns(client, monkeypatch) -> N
         "new_owner": None,
     }
     assert calls == [
-        ("GET", "/team-members", None),
-        ("PATCH", "/tasks/4/owner", {"owner_id": 5}),
-        ("GET", "/team-members", None),
-        ("PATCH", "/tasks/4/owner", {"owner_id": None}),
+        ("GET", "/team-members", None, TEST_KEY),
+        ("PATCH", "/tasks/4/owner", {"owner_id": 5}, TEST_KEY),
+        ("GET", "/team-members", None, TEST_KEY),
+        ("PATCH", "/tasks/4/owner", {"owner_id": None}, TEST_KEY),
     ]
 
 
@@ -373,7 +426,7 @@ async def test_update_task_owner_rejects_unknown_or_inactive_names(client, monke
     monkeypatch.setattr(
         tracker_api,
         "get_json",
-        lambda path, params=None: [
+        lambda path, params=None, *, token: [
             {
                 "id": 5,
                 "name": "Active Member",
@@ -394,7 +447,7 @@ async def test_update_task_owner_rejects_unknown_or_inactive_names(client, monke
     monkeypatch.setattr(
         tracker_api,
         "patch_json",
-        lambda path, payload: patches.append((path, payload)),
+        lambda path, payload, *, token: patches.append((path, payload, token)),
     )
 
     result = await client.call_tool(
@@ -437,12 +490,13 @@ async def test_delete_tools_return_previews_without_confirming(client, monkeypat
     }
     calls = []
 
-    def fake_get_json(path, params=None):
+    def fake_get_json(path, params=None, *, token):
         assert path == "/clients"
+        assert token == TEST_KEY
         return [{"id": 1, "name": "Brightside Studio"}]
 
-    def fake_delete_json(path, params):
-        calls.append((path, params))
+    def fake_delete_json(path, params, *, token):
+        calls.append((path, params, token))
         return previews[path]
 
     monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
@@ -456,9 +510,9 @@ async def test_delete_tools_return_previews_without_confirming(client, monkeypat
 
     assert [result.structured_content for result in results] == list(previews.values())
     assert calls == [
-        ("/tasks/4", {"confirm": "false"}),
-        ("/projects/3", {"confirm": "false"}),
-        ("/clients/1", {"confirm": "false"}),
+        ("/tasks/4", {"confirm": "false"}, TEST_KEY),
+        ("/projects/3", {"confirm": "false"}, TEST_KEY),
+        ("/clients/1", {"confirm": "false"}, TEST_KEY),
     ]
 
 
@@ -494,11 +548,11 @@ async def test_delete_tools_confirm_only_when_requested(client, monkeypatch) -> 
     monkeypatch.setattr(
         tracker_api,
         "get_json",
-        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+        lambda path, params=None, *, token: [{"id": 1, "name": "Brightside Studio"}],
     )
 
-    def fake_delete_json(path, params):
-        calls.append((path, params))
+    def fake_delete_json(path, params, *, token):
+        calls.append((path, params, token))
         return results[path]
 
     monkeypatch.setattr(tracker_api, "delete_json", fake_delete_json)
@@ -511,9 +565,9 @@ async def test_delete_tools_confirm_only_when_requested(client, monkeypatch) -> 
     )
 
     assert calls == [
-        ("/tasks/4", {"confirm": "true"}),
-        ("/projects/3", {"confirm": "true"}),
-        ("/clients/1", {"confirm": "true"}),
+        ("/tasks/4", {"confirm": "true"}, TEST_KEY),
+        ("/projects/3", {"confirm": "true"}, TEST_KEY),
+        ("/clients/1", {"confirm": "true"}, TEST_KEY),
     ]
 
 
@@ -522,13 +576,13 @@ async def test_delete_client_unknown_name_lists_valid_names(client, monkeypatch)
     monkeypatch.setattr(
         tracker_api,
         "get_json",
-        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+        lambda path, params=None, *, token: [{"id": 1, "name": "Brightside Studio"}],
     )
     delete_calls = []
     monkeypatch.setattr(
         tracker_api,
         "delete_json",
-        lambda path, params: delete_calls.append((path, params)),
+        lambda path, params, *, token: delete_calls.append((path, params, token)),
     )
 
     result = await client.call_tool(
@@ -543,7 +597,10 @@ async def test_delete_client_unknown_name_lists_valid_names(client, monkeypatch)
 
 @pytest.mark.anyio
 async def test_clients_resource_includes_projects(client, monkeypatch) -> None:
-    def fake_get_json(path, params=None):
+    calls = []
+
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, token))
         if path == "/clients":
             return [
                 {"id": 1, "name": "Brightside Studio"},
@@ -558,6 +615,7 @@ async def test_clients_resource_includes_projects(client, monkeypatch) -> None:
     result = await client.read_resource("tracker://clients")
     content = json.loads(result.contents[0].text)
 
+    assert calls == [("/clients", TEST_KEY), ("/projects", TEST_KEY)]
     assert content == {
         "clients": [
             {
@@ -576,7 +634,10 @@ async def test_clients_resource_includes_projects(client, monkeypatch) -> None:
 
 @pytest.mark.anyio
 async def test_team_resource_counts_and_excludes_password_data(client, monkeypatch) -> None:
-    def fake_get_json(path, params=None):
+    calls = []
+
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, token))
         if path == "/team-members":
             return [
                 {
@@ -602,6 +663,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
     serialized = result.contents[0].text
     content = json.loads(serialized)
 
+    assert calls and all(token == TEST_KEY for _, token in calls)
     assert content["today"] == "2026-12-29"
     assert content["open_task_counts_truncated"] is False
     assert content["overdue_task_counts_truncated"] is False
@@ -632,7 +694,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
 async def test_team_resource_omits_incomplete_counts_when_tasks_truncate(
     client, monkeypatch
 ) -> None:
-    def fake_get_json(path, params=None):
+    def fake_get_json(path, params=None, *, token):
         if path == "/team-members":
             return [
                 {
@@ -682,8 +744,8 @@ async def test_weekly_client_summary_includes_done_due_this_week(client, monkeyp
     }
     calls = []
 
-    def fake_get_json(path, params=None):
-        calls.append((path, params))
+    def fake_get_json(path, params=None, *, token):
+        calls.append((path, params, token))
         if path == "/clients":
             return [{"id": 1, "name": "Brightside Studio"}]
         if params["due"] == "overdue":
@@ -706,9 +768,9 @@ async def test_weekly_client_summary_includes_done_due_this_week(client, monkeyp
     assert "The task list is truncated; showing 1 of 80." in text
     assert "completed this week" not in text.casefold()
     assert calls == [
-        ("/clients", None),
-        ("/tasks", {"client": "Brightside Studio", "due": "overdue", "limit": "50"}),
-        ("/tasks", {"client": "Brightside Studio", "due": "this_week", "limit": "50"}),
+        ("/clients", None, TEST_KEY),
+        ("/tasks", {"client": "Brightside Studio", "due": "overdue", "limit": "50"}, TEST_KEY),
+        ("/tasks", {"client": "Brightside Studio", "due": "this_week", "limit": "50"}, TEST_KEY),
         (
             "/tasks",
             {
@@ -717,6 +779,7 @@ async def test_weekly_client_summary_includes_done_due_this_week(client, monkeyp
                 "due": "calendar_week",
                 "limit": "50",
             },
+            TEST_KEY,
         ),
     ]
 
@@ -726,7 +789,7 @@ async def test_weekly_client_summary_unknown_name_lists_valid_names(client, monk
     monkeypatch.setattr(
         tracker_api,
         "get_json",
-        lambda path, params=None: [{"id": 1, "name": "Brightside Studio"}],
+        lambda path, params=None, *, token: [{"id": 1, "name": "Brightside Studio"}],
     )
 
     result = await client.get_prompt(
@@ -770,7 +833,7 @@ async def test_daily_standup_groups_unassigned_tasks_and_reports_truncation(
         }
     ]
 
-    def fake_get_json(path, params=None):
+    def fake_get_json(path, params=None, *, token):
         return task_list(
             overdue_tasks if params["due"] == "overdue" else week_tasks,
             total=210 if params["due"] == "overdue" else 1,
@@ -790,7 +853,7 @@ async def test_daily_standup_groups_unassigned_tasks_and_reports_truncation(
 
 @pytest.mark.anyio
 async def test_backend_errors_are_returned_as_tool_errors(client, monkeypatch) -> None:
-    def fail_with_api_error(path, params=None):
+    def fail_with_api_error(path, params=None, *, token):
         raise ToolError("Unknown client. Valid clients: Brightside Studio")
 
     monkeypatch.setattr(tracker_api, "get_json", fail_with_api_error)
@@ -800,26 +863,41 @@ async def test_backend_errors_are_returned_as_tool_errors(client, monkeypatch) -
     assert "Unknown client. Valid clients: Brightside Studio" in result.content[0].text
 
 
+@pytest.mark.anyio
+async def test_backend_forbidden_returns_readable_tool_error(client, monkeypatch) -> None:
+    def fail_forbidden(path, payload, *, token):
+        raise ToolError("Admin access required")
+
+    monkeypatch.setattr(tracker_api, "post_json", fail_forbidden)
+    result = await client.call_tool(
+        "create_task",
+        {"project_id": 3, "title": "Denied", "due_date": "2027-01-10"},
+    )
+    assert result.is_error
+    assert "Admin access required" in result.content[0].text
+
+
 def test_get_json_passes_api_detail_and_uses_key_and_timeout(monkeypatch) -> None:
     captured = {}
     error_body = json.dumps({"detail": "Unknown client. Valid clients: Brightside Studio"}).encode()
 
     def fail(request, timeout):
         captured["url"] = request.full_url
-        captured["api_key"] = request.get_header("X-api-key")
+        captured["authorization"] = request.get_header("Authorization")
+        captured["x_api_key"] = request.get_header("X-api-key")
         captured["timeout"] = timeout
         raise HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(error_body))
 
     monkeypatch.setenv("API_BASE_URL", "http://api.example/")
-    monkeypatch.setenv("MCP_API_KEY", "test-key")
     monkeypatch.setattr(tracker_api, "urlopen", fail)
 
     with pytest.raises(ToolError, match="Unknown client. Valid clients: Brightside Studio"):
-        tracker_api.get_json("/projects", {"client": "Brightside Studio"})
+        tracker_api.get_json("/projects", {"client": "Brightside Studio"}, token=TEST_KEY)
 
     assert captured == {
         "url": "http://api.example/projects?client=Brightside+Studio",
-        "api_key": "test-key",
+        "authorization": f"Bearer {TEST_KEY}",
+        "x_api_key": None,
         "timeout": 10,
     }
 
@@ -832,11 +910,10 @@ def test_get_json_does_not_retry_timeouts(monkeypatch) -> None:
         attempts += 1
         raise URLError(TimeoutError("timed out"))
 
-    monkeypatch.setenv("MCP_API_KEY", "test-key")
     monkeypatch.setattr(tracker_api, "urlopen", timeout)
 
     with pytest.raises(ToolError, match="timed out"):
-        tracker_api.get_json("/projects")
+        tracker_api.get_json("/projects", token=TEST_KEY)
 
     assert attempts == 1
 
@@ -859,23 +936,24 @@ def test_write_requests_use_json_auth_and_timeout(
     def respond(request, timeout):
         captured["method"] = request.get_method()
         captured["url"] = request.full_url
-        captured["api_key"] = request.get_header("X-api-key")
+        captured["authorization"] = request.get_header("Authorization")
+        captured["x_api_key"] = request.get_header("X-api-key")
         captured["content_type"] = request.get_header("Content-type")
         captured["body"] = json.loads(request.data)
         captured["timeout"] = timeout
         return io.BytesIO(b'{"task_id":4}')
 
     monkeypatch.setenv("API_BASE_URL", "http://api.example/")
-    monkeypatch.setenv("MCP_API_KEY", "test-key")
     monkeypatch.setattr(tracker_api, "urlopen", respond)
 
-    result = request_json(path, {"status": "done"})
+    result = request_json(path, {"status": "done"}, token=TEST_KEY)
 
     assert result == {"task_id": 4}
     assert captured == {
         "method": method,
         "url": f"http://api.example{path}",
-        "api_key": "test-key",
+        "authorization": f"Bearer {TEST_KEY}",
+        "x_api_key": None,
         "content_type": "application/json",
         "body": {"status": "done"},
         "timeout": 10,
@@ -896,6 +974,7 @@ def test_delete_json_returns_confirmation_preview(monkeypatch) -> None:
     def preview_response(request, timeout):
         captured["method"] = request.get_method()
         captured["url"] = request.full_url
+        captured["authorization"] = request.get_header("Authorization")
         captured["timeout"] = timeout
         raise HTTPError(
             request.full_url,
@@ -906,15 +985,15 @@ def test_delete_json_returns_confirmation_preview(monkeypatch) -> None:
         )
 
     monkeypatch.setenv("API_BASE_URL", "http://api.example/")
-    monkeypatch.setenv("MCP_API_KEY", "test-key")
     monkeypatch.setattr(tracker_api, "urlopen", preview_response)
 
-    result = tracker_api.delete_json("/tasks/4", {"confirm": "false"})
+    result = tracker_api.delete_json("/tasks/4", {"confirm": "false"}, token=TEST_KEY)
 
     assert result == preview
     assert captured == {
         "method": "DELETE",
         "url": "http://api.example/tasks/4?confirm=false",
+        "authorization": f"Bearer {TEST_KEY}",
         "timeout": 10,
     }
 
@@ -931,10 +1010,109 @@ def test_write_requests_do_not_retry_timeouts(monkeypatch, request_json) -> None
         attempts += 1
         raise URLError(TimeoutError("timed out"))
 
-    monkeypatch.setenv("MCP_API_KEY", "test-key")
     monkeypatch.setattr(tracker_api, "urlopen", timeout)
 
     with pytest.raises(ToolError, match="timed out"):
-        request_json("/tasks", {"status": "done"})
+        request_json("/tasks", {"status": "done"}, token=TEST_KEY)
 
     assert attempts == 1
+
+
+def test_http_health_open_and_missing_or_invalid_key_returns_401(monkeypatch) -> None:
+    def fake_get_json(path, params=None, *, token):
+        if path == "/auth/me" and token == "ptm_valid":
+            return {
+                "id": 1,
+                "name": "Aarav Mehta",
+                "email": "aarav@e2m.example",
+                "role": "ai_engineer",
+            }
+        raise ToolError("Invalid or revoked MCP key")
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+    app = server.create_http_app()
+    http_client = TestClient(app)
+
+    health = http_client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "service": "project-tracker-mcp"}
+
+    missing = http_client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert missing.status_code == 401
+
+    invalid = http_client.post(
+        "/mcp",
+        headers={"Authorization": "Bearer ptm_bad"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert invalid.status_code == 401
+
+
+def test_transport_security_allows_local_and_railway_hosts(monkeypatch) -> None:
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "custom.example.com")
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "mcp-prod.up.railway.app")
+    settings = server.build_transport_security()
+
+    assert settings.enable_dns_rebinding_protection is True
+    assert "127.0.0.1:*" in settings.allowed_hosts
+    assert "localhost:*" in settings.allowed_hosts
+    assert "mcp:*" in settings.allowed_hosts
+    assert "custom.example.com" in settings.allowed_hosts
+    assert "mcp-prod.up.railway.app" in settings.allowed_hosts
+
+
+@pytest.mark.anyio
+async def test_concurrent_two_users_contextvar_isolation(monkeypatch) -> None:
+    """Prove per-request BearerAuthMiddleware ContextVar never leaks across concurrent users."""
+    monkeypatch.delenv("MCP_PERSONAL_KEY", raising=False)
+    observed: list[tuple[str, str]] = []
+
+    def fake_get_json(path, params=None, *, token):
+        if path == "/auth/me":
+            time.sleep(0.02)
+            name = "User One" if token == "ptm_user_one" else "User Two"
+            return {"id": 1, "name": name, "email": f"{token}@e2m.example", "role": "ai_intern"}
+        if path == "/clients":
+            time.sleep(0.03)
+            return [{"id": 1, "name": f"Client for {token}"}]
+        if path == "/projects":
+            return [{"id": 1, "name": "Proj", "client": f"Client for {token}"}]
+        return task_list()
+
+    monkeypatch.setattr(tracker_api, "get_json", fake_get_json)
+
+    async def inner_app(scope, receive, send):
+        token = server._caller_token()
+        await anyio.sleep(0.03)
+        res = server.clients_resource()
+        observed.append((token, res["clients"][0]["name"]))
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    wrapped = server.BearerAuthMiddleware(inner_app)
+
+    async def call_as(token: str):
+        scope = {
+            "type": "http",
+            "path": "/mcp",
+            "headers": [(b"authorization", f"Bearer {token}".encode("latin-1"))],
+        }
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):
+            return None
+
+        await wrapped(scope, receive, send)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call_as, "ptm_user_one")
+        tg.start_soon(call_as, "ptm_user_two")
+        tg.start_soon(call_as, "ptm_user_one")
+        tg.start_soon(call_as, "ptm_user_two")
+
+    assert len(observed) == 4
+    for token, client_name in observed:
+        assert client_name == f"Client for {token}"
+    assert server._request_bearer_token.get() is None

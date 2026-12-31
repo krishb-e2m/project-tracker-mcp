@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.main import app
 from app.models import Client, Project, Task, Team, TeamMember
 from app.services import tracker_service
+from app.services.auth_service import issue_personal_mcp_key
 from seed.load_seed import seed_data
 from tests.conftest import get_safe_test_database_url
 
@@ -50,9 +51,11 @@ def _login_header(client: TestClient, email: str, password: str) -> dict[str, st
 
 
 @pytest.fixture()
-def credentials(role_client):
+def credentials(role_client, db_session):
     settings = get_settings()
     demo_pw = settings.seed_demo_password
+    admin_member = _member_by_email(db_session, "admin@e2m.example")
+    admin_key, _ = issue_personal_mcp_key(db_session, admin_member.id)
     return {
         "admin": _login_header(role_client, "admin@e2m.example", settings.seed_admin_password),
         "ai_engineer": _login_header(role_client, "aarav@e2m.example", demo_pw),
@@ -61,7 +64,7 @@ def credentials(role_client):
         "beta_engineer": _login_header(role_client, "sneha@e2m.example", demo_pw),
         "beta_associate": _login_header(role_client, "vikram@e2m.example", demo_pw),
         "beta_intern": _login_header(role_client, "meera@e2m.example", demo_pw),
-        "api_key": {"X-API-Key": settings.mcp_api_key},
+        "api_key": {"Authorization": f"Bearer {admin_key}"},
         "anonymous": {},
     }
 
@@ -150,7 +153,7 @@ def test_read_permissions_by_role(role_client, credentials) -> None:
             "ai_engineer": 200,
             "associate_ai_engineer": 200,
             "ai_intern": 200,
-            "api_key": 403,
+            "api_key": 200,
             "anonymous": 401,
         },
     }

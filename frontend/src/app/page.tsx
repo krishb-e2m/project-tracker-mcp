@@ -24,13 +24,18 @@ import {
   DueFilter,
   fetchClients,
   fetchCurrentUser,
+  fetchMcpKeyStatus,
   fetchProjects,
   fetchTasks,
   fetchTeamMembers,
   fetchTeams,
+  generateMcpKey,
   getStoredToken,
   login,
+  MCP_SERVER_URL,
+  McpKeyStatus,
   ProjectItem,
+  revokeMcpKey,
   TaskItem,
   TaskListResponse,
   TaskStatus,
@@ -45,7 +50,7 @@ import {
   UserRole,
 } from "@/lib/api";
 
-type Screen = "clients" | "board" | "my-tasks" | "review" | "team";
+type Screen = "clients" | "board" | "my-tasks" | "review" | "team" | "connect-mcp";
 type TaskView = "table" | "kanban";
 
 type DeleteTarget = {
@@ -161,6 +166,13 @@ export default function HomePage() {
   const [creatingMember, setCreatingMember] = useState<boolean>(false);
   const [createMemberError, setCreateMemberError] = useState<string | null>(null);
   const [updatingMemberId, setUpdatingMemberId] = useState<number | null>(null);
+
+  const [mcpKeyStatus, setMcpKeyStatus] = useState<McpKeyStatus | null>(null);
+  const [mcpKeyLoading, setMcpKeyLoading] = useState<boolean>(false);
+  const [mcpKeyError, setMcpKeyError] = useState<string | null>(null);
+  const [mcpKeySaving, setMcpKeySaving] = useState<boolean>(false);
+  const [newlyIssuedKey, setNewlyIssuedKey] = useState<string | null>(null);
+  const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -344,6 +356,22 @@ export default function HomePage() {
     }
   }, [handleUnauthorized]);
 
+  const loadMcpKeyStatus = useCallback(async () => {
+    setMcpKeyLoading(true);
+    setMcpKeyError(null);
+    try {
+      setMcpKeyStatus(await fetchMcpKeyStatus());
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized(err.message);
+      } else {
+        setMcpKeyError(err instanceof Error ? err.message : "Failed to load MCP key status");
+      }
+    } finally {
+      setMcpKeyLoading(false);
+    }
+  }, [handleUnauthorized]);
+
   useEffect(() => {
     const onUnauthorized = () => handleUnauthorized("Session expired. Please sign in again.");
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -419,6 +447,12 @@ export default function HomePage() {
     void run;
   }, [authenticated, currentUser?.role, screen, loadTeamMembers]);
 
+  useEffect(() => {
+    if (!authenticated || screen !== "connect-mcp") return;
+    const run = Promise.resolve().then(() => loadMcpKeyStatus());
+    void run;
+  }, [authenticated, screen, loadMcpKeyStatus]);
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
@@ -454,6 +488,9 @@ export default function HomePage() {
     setDueFilter("all");
     setTaskView("table");
     setStatusNotice(null);
+    setMcpKeyStatus(null);
+    setNewlyIssuedKey(null);
+    setCopiedLabel(null);
     setLoginError(null);
   }
 
@@ -751,6 +788,63 @@ export default function HomePage() {
     (project) => !selectedClient || project.client === selectedClient
   );
 
+  async function handleGenerateMcpKey() {
+    setMcpKeySaving(true);
+    setMcpKeyError(null);
+    setCopiedLabel(null);
+    try {
+      const issued = await generateMcpKey();
+      setNewlyIssuedKey(issued.key);
+      setMcpKeyStatus({
+        has_key: true,
+        key_prefix: issued.key_prefix,
+        created_at: issued.created_at,
+        last_used_at: issued.last_used_at,
+      });
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized(err.message);
+      } else {
+        setMcpKeyError(err instanceof Error ? err.message : "Failed to generate MCP key");
+      }
+    } finally {
+      setMcpKeySaving(false);
+    }
+  }
+
+  async function handleRevokeMcpKey() {
+    setMcpKeySaving(true);
+    setMcpKeyError(null);
+    setCopiedLabel(null);
+    try {
+      await revokeMcpKey();
+      setNewlyIssuedKey(null);
+      setMcpKeyStatus({
+        has_key: false,
+        key_prefix: null,
+        created_at: null,
+        last_used_at: null,
+      });
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized(err.message);
+      } else {
+        setMcpKeyError(err instanceof Error ? err.message : "Failed to revoke MCP key");
+      }
+    } finally {
+      setMcpKeySaving(false);
+    }
+  }
+
+  async function handleCopy(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedLabel(label);
+    } catch {
+      setMcpKeyError("Could not copy automatically. Select and copy the value manually.");
+    }
+  }
+
   const canReview =
     currentUser?.role === "admin" ||
     currentUser?.role === "ai_engineer" ||
@@ -762,6 +856,7 @@ export default function HomePage() {
     "my-tasks": "My tasks",
     review: "Review queue",
     team: "Team",
+    "connect-mcp": "Connect MCP",
   };
   const pageDescription: Record<Screen, string> = {
     clients: "Keep client relationships and project work in one place.",
@@ -772,6 +867,7 @@ export default function HomePage() {
         : "Your work and your team's junior tasks, with status and due dates.",
     review: "Tasks in QA waiting for your approval or feedback.",
     team: "Manage team access, roles, teams, and account status.",
+    "connect-mcp": "Manage your personal MCP key and connect Claude Desktop.",
   };
 
   function renderPrimaryNavigation(className: string) {
@@ -782,13 +878,18 @@ export default function HomePage() {
             { screen: "board", label: "Board" },
             { screen: "review", label: "Review queue" },
             { screen: "team", label: "Team" },
+            { screen: "connect-mcp", label: "Connect MCP" },
           ]
         : canReview
           ? [
               { screen: "my-tasks", label: "My tasks" },
               { screen: "review", label: "Review queue" },
+              { screen: "connect-mcp", label: "Connect MCP" },
             ]
-          : [{ screen: "my-tasks", label: "My tasks" }];
+          : [
+              { screen: "my-tasks", label: "My tasks" },
+              { screen: "connect-mcp", label: "Connect MCP" },
+            ];
 
     return (
       <nav className={className} aria-label="Primary navigation">
@@ -1916,6 +2017,172 @@ export default function HomePage() {
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {screen === "connect-mcp" && (
+          <div className="team-screen">
+            <section className="create-panel">
+              <h2>Remote MCP server URL</h2>
+              <div className="mcp-key-display">
+                <span>{MCP_SERVER_URL}</span>
+                <button
+                  type="button"
+                  className="button button-secondary button-small"
+                  onClick={() => void handleCopy(MCP_SERVER_URL, "url")}
+                >
+                  {copiedLabel === "url" ? "Copied" : "Copy URL"}
+                </button>
+              </div>
+            </section>
+
+            <section className="create-panel">
+              <h2>Personal MCP key</h2>
+              <p className="meta">
+                Your key uses your own role and team permissions ({currentUser ? ROLE_LABELS[currentUser.role] : ""}
+                {currentUser?.team ? ` · ${currentUser.team}` : ""}). It is shown only once when
+                generated. Never share it or commit it to Git.
+              </p>
+
+              {mcpKeyLoading && (
+                <div className="status-box loading-box" role="status" aria-live="polite">
+                  <span className="loading-indicator" aria-hidden="true" />
+                  Loading key status...
+                </div>
+              )}
+
+              {mcpKeyError && (
+                <div className="status-box status-error" role="alert">
+                  {mcpKeyError}{" "}
+                  <button
+                    type="button"
+                    className="button button-secondary button-small"
+                    onClick={() => void loadMcpKeyStatus()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {newlyIssuedKey && (
+                <div className="status-box status-warn" role="status">
+                  <strong>Copy this key now — it will not be shown again.</strong>
+                  <div className="mcp-key-display" style={{ width: "100%" }}>
+                    <span>{newlyIssuedKey}</span>
+                    <button
+                      type="button"
+                      className="button button-small"
+                      onClick={() => void handleCopy(newlyIssuedKey, "key")}
+                    >
+                      {copiedLabel === "key" ? "Copied" : "Copy key"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!mcpKeyLoading && mcpKeyStatus && (
+                <div className="form-stack">
+                  {mcpKeyStatus.has_key ? (
+                    <>
+                      <p className="meta">
+                        Active key prefix: <strong>{mcpKeyStatus.key_prefix}…</strong>
+                        {mcpKeyStatus.created_at
+                          ? ` · Created: ${new Date(mcpKeyStatus.created_at).toLocaleString()}`
+                          : ""}
+                        {mcpKeyStatus.last_used_at
+                          ? ` · Last used: ${new Date(mcpKeyStatus.last_used_at).toLocaleString()}`
+                          : " · Never used yet"}
+                      </p>
+                      <p className="meta">
+                        Regenerating immediately revokes your previous key. Revoking immediately
+                        disconnects Claude.
+                      </p>
+                      <div className="mcp-actions">
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={mcpKeySaving}
+                          onClick={() => void handleGenerateMcpKey()}
+                        >
+                          {mcpKeySaving ? "Working..." : "Regenerate key"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-danger"
+                          disabled={mcpKeySaving}
+                          onClick={() => void handleRevokeMcpKey()}
+                        >
+                          Revoke key
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="status-box empty-state">
+                        <strong>No active personal MCP key.</strong>
+                        <span>Generate a key to connect Claude Desktop with your account.</span>
+                      </div>
+                      <div className="mcp-actions">
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={mcpKeySaving}
+                          onClick={() => void handleGenerateMcpKey()}
+                        >
+                          {mcpKeySaving ? "Generating..." : "Generate key"}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="create-panel">
+              <h2>Option 1: Claude custom connector (recommended)</h2>
+              <ol>
+                <li>Open Claude Desktop → Settings → Connectors → Add custom connector.</li>
+                <li>Paste the server URL above: <strong>{MCP_SERVER_URL}</strong>.</li>
+                <li>
+                  Under Authentication / Request headers, select <strong>API key</strong> or add a
+                  custom header named <strong>Authorization</strong> with value{" "}
+                  <code>Bearer YOUR_PERSONAL_KEY</code>.
+                </li>
+                <li>Save and restart Claude Desktop if prompted.</li>
+              </ol>
+            </section>
+
+            <section className="create-panel">
+              <h2>Option 2: Windows fallback (<code>claude_desktop_config.json</code>)</h2>
+              <p className="meta">
+                If your Claude plan or client needs <code>mcp-remote</code>, add this to{" "}
+                <code>%APPDATA%\Claude\claude_desktop_config.json</code> (keep no space around the
+                colon in <code>Authorization:${"{AUTH_HEADER}"}</code>):
+              </p>
+              <pre className="code-block">
+{JSON.stringify(
+  {
+    mcpServers: {
+      "project-tracker": {
+        command: "npx.cmd",
+        args: [
+          "-y",
+          "mcp-remote",
+          MCP_SERVER_URL,
+          "--header",
+          "Authorization:${AUTH_HEADER}",
+        ],
+        env: {
+          AUTH_HEADER: `Bearer ${newlyIssuedKey ?? "YOUR_PERSONAL_KEY"}`,
+        },
+      },
+    },
+  },
+  null,
+  2
+)}
+              </pre>
+            </section>
           </div>
         )}
 

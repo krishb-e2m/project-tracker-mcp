@@ -42,21 +42,24 @@ def _request_json(
     method: str,
     path: str,
     *,
+    token: str,
     params: dict[str, str] | None = None,
     payload: dict[str, object] | None = None,
     allow_confirmation_preview: bool = False,
 ) -> object:
-    """Call a protected backend endpoint and return its JSON response."""
+    """Call a protected backend endpoint with the caller's Bearer token."""
     base_url = os.environ.get("API_BASE_URL", "http://backend:8000").rstrip("/")
-    api_key = os.environ.get("MCP_API_KEY")
     if not base_url:
         raise ToolError("API_BASE_URL is required")
-    if not api_key:
-        raise ToolError("MCP_API_KEY is required")
+    if not token or not token.strip():
+        raise ToolError("Authentication required: provide a personal MCP key.")
 
     query = f"?{urlencode(params)}" if params else ""
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Accept": "application/json", "X-API-Key": api_key}
+    headers = {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {token.strip()}",
+    }
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = Request(
@@ -76,6 +79,10 @@ def _request_json(
             if preview is not None:
                 return preview
         detail = _error_detail(error_body)
+        if exc.code == 403 and not detail:
+            detail = "Forbidden: your role does not have permission for this action."
+        if exc.code == 401 and not detail:
+            detail = "Unauthorized: personal MCP key is invalid or revoked."
         raise ToolError(detail or f"Tracker API returned HTTP {exc.code}") from exc
     except (TimeoutError, URLError) as exc:
         reason = getattr(exc, "reason", exc)
@@ -87,26 +94,29 @@ def _request_json(
         raise ToolError("Tracker API returned invalid JSON") from exc
 
 
-def get_json(path: str, params: dict[str, str] | None = None) -> object:
-    """Call a protected backend GET endpoint and return its JSON response."""
-    return _request_json("GET", path, params=params)
+def get_json(
+    path: str, params: dict[str, str] | None = None, *, token: str
+) -> object:
+    """Call a protected backend GET endpoint with the caller's token."""
+    return _request_json("GET", path, token=token, params=params)
 
 
-def post_json(path: str, payload: dict[str, object]) -> object:
-    """Call a protected backend POST endpoint and return its JSON response."""
-    return _request_json("POST", path, payload=payload)
+def post_json(path: str, payload: dict[str, object], *, token: str) -> object:
+    """Call a protected backend POST endpoint with the caller's token."""
+    return _request_json("POST", path, token=token, payload=payload)
 
 
-def patch_json(path: str, payload: dict[str, object]) -> object:
-    """Call a protected backend PATCH endpoint and return its JSON response."""
-    return _request_json("PATCH", path, payload=payload)
+def patch_json(path: str, payload: dict[str, object], *, token: str) -> object:
+    """Call a protected backend PATCH endpoint with the caller's token."""
+    return _request_json("PATCH", path, token=token, payload=payload)
 
 
-def delete_json(path: str, params: dict[str, str]) -> object:
+def delete_json(path: str, params: dict[str, str], *, token: str) -> object:
     """Delete through the API, returning a safe preview response when unconfirmed."""
     return _request_json(
         "DELETE",
         path,
+        token=token,
         params=params,
         allow_confirmation_preview=params.get("confirm") == "false",
     )

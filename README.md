@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S15 (`feature/teams-ui`) — QA and team UI on top of S14 (`feature/roles-teams`): four statuses (`To do`, `In progress`, `QA`, `Done`) in Table and Kanban driven by `allowed_statuses`, QA redirect notice, Review queue (`Approve` / `Send back`), admin team filter, and member role/team editing.
+- **Current slice:** S16 (`feature/personal-mcp`) — per-user personal MCP keys (hashed, shown once, JWT-only management), removal of the shared `MCP_API_KEY`, remote-ready Streamable HTTP MCP server with per-request Bearer auth and `/health`, `search_tasks` `owner="me"` / `pending_review`, and the **Connect MCP** tab for all roles.
 
 ## Screenshot
 
@@ -59,9 +59,11 @@ Names only (see `.env.example` for local defaults):
 - `SEED_ADMIN_PASSWORD`
 - `JWT_SECRET`
 - `JWT_EXPIRE_MINUTES`
-- `MCP_API_KEY`
 - `API_BASE_URL`
+- `MCP_ALLOWED_HOSTS`
+- `MCP_PERSONAL_KEY` (optional, local stdio mode only)
 - `NEXT_PUBLIC_API_URL`
+- `NEXT_PUBLIC_MCP_URL`
 
 ## MCP Tools (local)
 
@@ -167,6 +169,15 @@ The `exec -e` values override the MCP container's local defaults for this Claude
 
 In Claude Desktop, restart the app after adding the server config above. Use the server's resource picker to read `tracker://clients` or `tracker://team`, and the prompt picker to render `weekly_client_summary` or `daily_standup`. To exercise a delete, ask Claude to preview it first; inspect the target and child counts, then give a clear yes before it is allowed to call the tool with `confirm=true`.
 
+## Personal MCP keys & remote MCP (S16)
+
+- Every user can generate, copy, regenerate, and revoke one active personal MCP key (`ptm_...`) in the **Connect MCP** tab (JWT login only; a key cannot manage keys or team members).
+- Only the SHA-256 hash, short prefix, `created_at`, and `last_used_at` are stored. The plaintext key is shown once.
+- The shared `MCP_API_KEY` and `X-API-Key` header have been removed. Every MCP HTTP request requires `Authorization: Bearer <personal-key>`, validated against `GET /auth/me` with no caching or shared state between users.
+- The MCP server exposes `GET /health` for Railway, listens on `$PORT`, and restricts `Host` headers using `TransportSecuritySettings` (local Docker hosts + `MCP_ALLOWED_HOSTS` / `RAILWAY_PUBLIC_DOMAIN`).
+- `search_tasks` supports `owner_name="me"` and `pending_review=true`.
+- Local stdio mode continues to work when `MCP_PERSONAL_KEY` is provided in the environment.
+
 ## QA and team UI (S15)
 
 - Table and Kanban both include four statuses: `To do`, `In progress`, `QA`, and `Done`. Status dropdown options and Kanban drag/drop targets come directly from each task's `allowed_statuses` returned by the API; the frontend does not duplicate role/status rules.
@@ -217,6 +228,15 @@ erDiagram
         text password_hash
         text role "admin | ai_engineer | associate_ai_engineer | ai_intern"
         boolean is_active
+    }
+    mcp_keys {
+        int id PK
+        int user_id FK "unique where revoked_at IS NULL"
+        text key_prefix
+        text key_hash "unique, SHA-256"
+        timestamptz created_at
+        timestamptz last_used_at
+        timestamptz revoked_at
     }
     tasks {
         int id PK
