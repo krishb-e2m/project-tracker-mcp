@@ -22,10 +22,10 @@ TaskStatus = Literal["todo", "in_progress", "qa", "done"]
 
 
 def _actor_kwargs(principal: AuthPrincipal) -> dict:
-    if principal.kind == "mcp" or principal.role == "admin":
+    if principal.role == "admin":
         return {"actor_role": "admin", "actor_member_id": None, "actor_team_id": None}
     return {
-        "actor_role": principal.role or "ai_intern",
+        "actor_role": principal.role,
         "actor_member_id": principal.member_id,
         "actor_team_id": principal.team_id,
     }

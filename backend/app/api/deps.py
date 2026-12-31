@@ -1,4 +1,3 @@
-import hmac
 from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Literal
@@ -10,19 +9,23 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import TeamMember
-from app.services.auth_service import decode_access_token
+from app.services.auth_service import (
+    MCP_KEY_PREFIX,
+    authenticate_personal_key,
+    decode_access_token,
+)
 
 Role = Literal["admin", "ai_engineer", "associate_ai_engineer", "ai_intern"]
 
 
 @dataclass(frozen=True)
 class AuthPrincipal:
-    """Authenticated caller identity, either a logged-in web user or the MCP server."""
+    """Authenticated caller identity, either a web JWT login or a personal MCP key."""
 
-    kind: Literal["user", "mcp"]
-    member_id: int | None = None
-    email: str | None = None
-    role: Role | None = None
+    kind: Literal["user", "personal_key"]
+    member_id: int
+    email: str
+    role: Role
     team_id: int | None = None
 
 
@@ -35,63 +38,80 @@ def get_db() -> Generator[Session, None, None]:
 def require_auth(
     db: Session = Depends(get_db),
     authorization: str | None = Header(default=None),
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> AuthPrincipal:
-    """Authenticate a request via Bearer JWT or X-API-Key header."""
-    settings = get_settings()
-
-    if x_api_key is not None:
-        if hmac.compare_digest(x_api_key, settings.mcp_api_key):
-            return AuthPrincipal(kind="mcp", role="admin")
+    """Authenticate a request via Bearer JWT or Bearer personal MCP key."""
+    if authorization is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API key",
+            detail="Not authenticated",
         )
 
-    if authorization is not None:
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not token:
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authorization header",
+        )
+
+    if token.startswith(MCP_KEY_PREFIX):
+        member = authenticate_personal_key(db, token)
+        if member is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authorization header",
-            )
-        try:
-            payload = decode_access_token(token, settings)
-            member_id = int(payload["sub"])
-        except (jwt.InvalidTokenError, KeyError, TypeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired token",
-            ) from exc
-        member = db.get(TeamMember, member_id)
-        if member is None or not member.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Inactive or unknown team member",
+                detail="Invalid or revoked MCP key",
             )
         return AuthPrincipal(
-            kind="user",
+            kind="personal_key",
             member_id=member.id,
             email=member.email,
             role=member.role,
             team_id=member.team_id,
         )
 
+    settings = get_settings()
+    try:
+        payload = decode_access_token(token, settings)
+        member_id = int(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+        ) from exc
+
+    member = db.get(TeamMember, member_id)
+    if member is None or not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Inactive or unknown team member",
+        )
+    return AuthPrincipal(
+        kind="user",
+        member_id=member.id,
+        email=member.email,
+        role=member.role,
+        team_id=member.team_id,
+    )
+
+
+def require_user_jwt(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
+    """Allow only a web login authenticated by a JWT (not a personal MCP key)."""
+    if principal.kind == "user":
+        return principal
     raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Not authenticated",
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Web login (JWT) required",
     )
 
 
 def require_admin(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
-    """Allow the API key and admin users, rejecting non-admin members."""
-    if principal.kind == "mcp" or principal.role == "admin":
+    """Allow admin users (via JWT or personal MCP key)."""
+    if principal.role == "admin":
         return principal
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
 
 
 def require_admin_user(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
-    """Allow only an admin authenticated by a team-member JWT."""
+    """Allow only an admin authenticated by a web login JWT."""
     if principal.kind == "user" and principal.role == "admin":
         return principal
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin user access required")

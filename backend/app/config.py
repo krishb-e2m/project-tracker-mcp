@@ -6,7 +6,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LOCAL_DB_HOSTS = {"localhost", "127.0.0.1", "db"}
 
 DEFAULT_JWT_SECRET = "dev-jwt-secret-change-in-prod"
-DEFAULT_MCP_API_KEY = "dev-mcp-api-key-change-in-prod"
 DEFAULT_SEED_DEMO_PASSWORD = "demo-password-local"
 DEFAULT_SEED_ADMIN_PASSWORD = "admin-password-local"
 
@@ -37,7 +36,6 @@ class Settings(BaseSettings):
     seed_admin_password: str = DEFAULT_SEED_ADMIN_PASSWORD
     jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_expire_minutes: int = 480
-    mcp_api_key: str = DEFAULT_MCP_API_KEY
 
     @property
     def sqlalchemy_database_url(self) -> str:
@@ -52,8 +50,6 @@ def validate_production_secrets(settings: Settings) -> None:
     invalid: list[str] = []
     if not settings.jwt_secret.strip() or settings.jwt_secret == DEFAULT_JWT_SECRET:
         invalid.append("JWT_SECRET")
-    if not settings.mcp_api_key.strip() or settings.mcp_api_key == DEFAULT_MCP_API_KEY:
-        invalid.append("MCP_API_KEY")
     if (
         not settings.seed_demo_password.strip()
         or settings.seed_demo_password == DEFAULT_SEED_DEMO_PASSWORD
