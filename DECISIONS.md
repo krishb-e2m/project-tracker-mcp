@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S13 are merged into `main`. S14 (`feature/roles-teams`) is the current slice, implementing teams, the 4-role hierarchy, and the `qa` task status/review backend without frontend changes.
+Status: S0-S13 are merged into `main`. S14 (`feature/roles-teams`) is pushed (unmerged) and S15 (`feature/teams-ui`) builds the QA and team UI on top of it, to be merged together.
 
 ## 1. What I built (2-3 lines)
 The web app tracks client projects and tasks, with separate admin and member access. A local MCP server exposes ten tools, two read-only resources, and two prompts through the same REST API.

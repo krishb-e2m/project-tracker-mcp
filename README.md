@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S14 (`feature/roles-teams`) — two teams, 4-role hierarchy (`admin > ai_engineer > associate_ai_engineer > ai_intern`), `qa` task status and review rules, `allowed_statuses`, `pending_review` filter, and MCP status/role updates. No frontend changes in S14.
+- **Current slice:** S15 (`feature/teams-ui`) — QA and team UI on top of S14 (`feature/roles-teams`): four statuses (`To do`, `In progress`, `QA`, `Done`) in Table and Kanban driven by `allowed_statuses`, QA redirect notice, Review queue (`Approve` / `Send back`), admin team filter, and member role/team editing.
 
 ## Screenshot
 
@@ -166,6 +166,14 @@ The `exec -e` values override the MCP container's local defaults for this Claude
 6. Use **Prompts** to render `weekly_client_summary` with a client name and `daily_standup` without arguments.
 
 In Claude Desktop, restart the app after adding the server config above. Use the server's resource picker to read `tracker://clients` or `tracker://team`, and the prompt picker to render `weekly_client_summary` or `daily_standup`. To exercise a delete, ask Claude to preview it first; inspect the target and child counts, then give a clear yes before it is allowed to call the tool with `confirm=true`.
+
+## QA and team UI (S15)
+
+- Table and Kanban both include four statuses: `To do`, `In progress`, `QA`, and `Done`. Status dropdown options and Kanban drag/drop targets come directly from each task's `allowed_statuses` returned by the API; the frontend does not duplicate role/status rules.
+- When the API redirects a `Done` selection to `QA`, the UI displays the returned message.
+- Admins, AI Engineers, and Associate AI Engineers have a **Review queue** (`GET /tasks?pending_review=true`) with **Approve** (`done`) and **Send back** (`in_progress`) actions.
+- Non-admin users see **My tasks** (with the `Owner` column/label so AI Engineers and Associates can tell their own tasks from their juniors').
+- Admins can filter the Board and Review queue by team, and set role and team when adding or editing members on the **Team** page. Readable role names (`Admin`, `AI Engineer`, `Associate AI Engineer`, `AI Intern`) replace the old `member` role throughout.
 
 ## Teams, roles, and QA workflow (S14)
 
