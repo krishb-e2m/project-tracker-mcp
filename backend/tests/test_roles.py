@@ -731,3 +731,141 @@ def test_seeded_admin_password_validation_hashes_password(db_session) -> None:
         get_settings().seed_admin_password.encode("utf-8"),
         admin.password_hash.encode("utf-8"),
     )
+
+
+def test_role_action_matrix_complete(role_client, credentials, db_session) -> None:
+    """Cover remaining role x action matrix cells explicitly."""
+    project_id = db_session.scalar(select(Project.id).limit(1))
+    assert project_id is not None
+    priya = _member_by_email(db_session, "priya@e2m.example")
+
+    # 1. Reassign (PATCH /tasks/{id}/owner) & change due date (PATCH /tasks/{id}/due-date)
+    admin_only_target = _create_task(db_session, project_id, "rohan@e2m.example", status="todo")
+    for actor in ACTORS:
+        expected = 200 if actor in {"admin", "api_key"} else (
+            401 if actor == "anonymous" else 403
+        )
+        owner_resp = role_client.patch(
+            f"/tasks/{admin_only_target.id}/owner",
+            json={"owner_id": priya.id},
+            headers=credentials[actor],
+        )
+        assert owner_resp.status_code == expected, (actor, owner_resp.text)
+
+        due_resp = role_client.patch(
+            f"/tasks/{admin_only_target.id}/due-date",
+            json={"due_date": "2027-02-01"},
+            headers=credentials[actor],
+        )
+        assert due_resp.status_code == expected, (actor, due_resp.text)
+
+    # 2. Explicit in_progress -> qa on own tasks for all non-admin roles
+    for email, actor in (
+        ("aarav@e2m.example", "ai_engineer"),
+        ("priya@e2m.example", "associate_ai_engineer"),
+        ("rohan@e2m.example", "ai_intern"),
+    ):
+        task = _create_task(db_session, project_id, email, status="in_progress")
+        resp = role_client.patch(
+            f"/tasks/{task.id}/status",
+            json={"status": "qa"},
+            headers=credentials[actor],
+        )
+        assert resp.status_code == 200
+        assert resp.json()["new_status"] == "qa"
+        assert resp.json()["redirected_to_qa"] is False
+
+    # 3. Admin and API key can reopen done & update unassigned tasks
+    for actor in ("admin", "api_key"):
+        done_task = _create_task(db_session, project_id, "rohan@e2m.example", status="done")
+        reopen = role_client.patch(
+            f"/tasks/{done_task.id}/status",
+            json={"status": "in_progress"},
+            headers=credentials[actor],
+        )
+        assert reopen.status_code == 200 and reopen.json()["new_status"] == "in_progress"
+
+        unassigned = _create_task(db_session, project_id, None, status="todo")
+        unassigned_resp = role_client.patch(
+            f"/tasks/{unassigned.id}/status",
+            json={"status": "in_progress"},
+            headers=credentials[actor],
+        )
+        assert unassigned_resp.status_code == 200
+        assert unassigned_resp.json()["new_status"] == "in_progress"
+
+    # 4. Unassigned task anonymous -> 401
+    anon_unassigned = _create_task(db_session, project_id, None, status="todo")
+    assert (
+        role_client.patch(
+            f"/tasks/{anon_unassigned.id}/status",
+            json={"status": "in_progress"},
+            headers=credentials["anonymous"],
+        ).status_code
+        == 401
+    )
+
+    # 5. Associate approving intern's QA task, AI engineer approving intern's QA task,
+    #    admin approving QA task, AI engineer rejected on junior's non-QA task
+    intern_qa_for_assoc = _create_task(db_session, project_id, "rohan@e2m.example", status="qa")
+    assert (
+        role_client.patch(
+            f"/tasks/{intern_qa_for_assoc.id}/status",
+            json={"status": "done"},
+            headers=credentials["associate_ai_engineer"],
+        ).status_code
+        == 200
+    )
+
+    intern_qa_for_eng = _create_task(db_session, project_id, "rohan@e2m.example", status="qa")
+    assert (
+        role_client.patch(
+            f"/tasks/{intern_qa_for_eng.id}/status",
+            json={"status": "done"},
+            headers=credentials["ai_engineer"],
+        ).status_code
+        == 200
+    )
+
+    intern_qa_for_admin = _create_task(db_session, project_id, "rohan@e2m.example", status="qa")
+    assert (
+        role_client.patch(
+            f"/tasks/{intern_qa_for_admin.id}/status",
+            json={"status": "done"},
+            headers=credentials["admin"],
+        ).status_code
+        == 200
+    )
+
+    assoc_wip = _create_task(db_session, project_id, "priya@e2m.example", status="in_progress")
+    assert (
+        role_client.patch(
+            f"/tasks/{assoc_wip.id}/status",
+            json={"status": "done"},
+            headers=credentials["ai_engineer"],
+        ).status_code
+        == 403
+    )
+
+    # 6. Cross-team access denied for associate and intern
+    beta_intern_qa = _create_task(db_session, project_id, "meera@e2m.example", status="qa")
+    for actor in ("associate_ai_engineer", "ai_intern"):
+        resp = role_client.patch(
+            f"/tasks/{beta_intern_qa.id}/status",
+            json={"status": "done"},
+            headers=credentials[actor],
+        )
+        assert resp.status_code == 403, actor
+
+    # 7. Peer/senior task updates rejected for associate & intern
+    eng_qa = _create_task(db_session, project_id, "aarav@e2m.example", status="qa")
+    for actor in ("associate_ai_engineer", "ai_intern"):
+        assert (
+            role_client.patch(
+                f"/tasks/{eng_qa.id}/status",
+                json={"status": "done"},
+                headers=credentials[actor],
+            ).status_code
+            == 403
+        )
+
