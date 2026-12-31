@@ -79,6 +79,7 @@ async def test_all_tools_have_typed_schemas_and_descriptions(client) -> None:
         "due",
     }
     assert '"todo"' in json.dumps(search_schema["properties"]["status"])
+    assert '"qa"' in json.dumps(search_schema["properties"]["status"])
     assert '"this_week"' in json.dumps(search_schema["properties"]["due"])
     create_schema = tool_map["create_task"]["inputSchema"]
     assert set(create_schema["properties"]) == {"project_id", "title", "due_date", "owner_name"}
@@ -306,7 +307,7 @@ async def test_update_task_owner_assigns_and_unassigns(client, monkeypatch) -> N
             "id": 5,
             "name": "Aarav Mehta",
             "email": "aarav@example.test",
-            "role": "member",
+            "role": "ai_engineer",
             "is_active": True,
             "password_hash": "must not be returned",
         },
@@ -314,7 +315,7 @@ async def test_update_task_owner_assigns_and_unassigns(client, monkeypatch) -> N
             "id": 6,
             "name": "Inactive Member",
             "email": "inactive@example.test",
-            "role": "member",
+            "role": "ai_intern",
             "is_active": False,
         },
     ]
@@ -377,14 +378,14 @@ async def test_update_task_owner_rejects_unknown_or_inactive_names(client, monke
                 "id": 5,
                 "name": "Active Member",
                 "email": "active@example.test",
-                "role": "member",
+                "role": "ai_engineer",
                 "is_active": True,
             },
             {
                 "id": 6,
                 "name": "Inactive Member",
                 "email": "inactive@example.test",
-                "role": "member",
+                "role": "ai_intern",
                 "is_active": False,
             },
         ],
@@ -582,7 +583,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
                     "id": 5,
                     "name": "Aarav Mehta",
                     "email": "aarav@example.test",
-                    "role": "member",
+                    "role": "ai_engineer",
                     "is_active": True,
                     "password_hash": "must not be returned",
                 },
@@ -590,7 +591,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
                     "id": 6,
                     "name": "Inactive Member",
                     "email": "inactive@example.test",
-                    "role": "member",
+                    "role": "ai_intern",
                     "is_active": False,
                 },
             ]
@@ -609,7 +610,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
             "id": 5,
             "name": "Aarav Mehta",
             "email": "aarav@example.test",
-            "role": "member",
+            "role": "ai_engineer",
             "is_active": True,
             "open_task_count": 1,
             "overdue_task_count": 1,
@@ -618,7 +619,7 @@ async def test_team_resource_counts_and_excludes_password_data(client, monkeypat
             "id": 6,
             "name": "Inactive Member",
             "email": "inactive@example.test",
-            "role": "member",
+            "role": "ai_intern",
             "is_active": False,
             "open_task_count": 0,
             "overdue_task_count": 0,
@@ -638,7 +639,7 @@ async def test_team_resource_omits_incomplete_counts_when_tasks_truncate(
                     "id": 5,
                     "name": "Aarav Mehta",
                     "email": "aarav@example.test",
-                    "role": "member",
+                    "role": "ai_engineer",
                     "is_active": True,
                 }
             ]

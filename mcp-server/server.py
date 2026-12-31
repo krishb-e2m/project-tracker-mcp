@@ -28,7 +28,7 @@ class ProjectListResult(BaseModel):
 class TaskSummary(BaseModel):
     id: int
     title: str
-    status: Literal["todo", "in_progress", "done"]
+    status: Literal["todo", "in_progress", "qa", "done"]
     due_date: str
     client: str
     project: str
@@ -59,8 +59,8 @@ class SearchTasksResult(BaseModel):
 
 class TaskStatusUpdateResult(BaseModel):
     task_id: int
-    old_status: Literal["todo", "in_progress", "done"]
-    new_status: Literal["todo", "in_progress", "done"]
+    old_status: Literal["todo", "in_progress", "qa", "done"]
+    new_status: Literal["todo", "in_progress", "qa", "done"]
 
 
 class TaskDueDateUpdateResult(BaseModel):
@@ -86,7 +86,7 @@ class TeamMemberSummary(BaseModel):
     id: int
     name: str
     email: str
-    role: Literal["admin", "member"]
+    role: Literal["admin", "ai_engineer", "associate_ai_engineer", "ai_intern"]
     is_active: bool
 
 
@@ -105,7 +105,7 @@ class TeamMemberResource(BaseModel):
     id: int
     name: str
     email: str
-    role: Literal["admin", "member"]
+    role: Literal["admin", "ai_engineer", "associate_ai_engineer", "ai_intern"]
     is_active: bool
     open_task_count: int | None
     overdue_task_count: int | None
@@ -286,7 +286,7 @@ def search_tasks(
         Field(description="Optional owner name to filter tasks."),
     ] = None,
     status: Annotated[
-        Literal["todo", "in_progress", "done"] | None,
+        Literal["todo", "in_progress", "qa", "done"] | None,
         Field(description="Optional task status filter."),
     ] = None,
     due: Annotated[
@@ -350,9 +350,9 @@ def create_task(
 @mcp.tool()
 def update_task_status(
     task_id: int,
-    status: Literal["todo", "in_progress", "done"],
+    status: Literal["todo", "in_progress", "qa", "done"],
 ) -> TaskStatusUpdateResult:
-    """Use when: changing a task to todo, in progress, or done; search_tasks finds its id.
+    """Use when: changing a task to todo, in progress, qa, or done; search_tasks finds its id.
 
     Returns: the task id, old status, and new status.
     """
@@ -540,7 +540,7 @@ def team_resource() -> dict[str, object]:
         return counts
 
     open_counts = counts_by_owner(
-        [task for task in all_tasks.items if task.status in {"todo", "in_progress"}]
+        [task for task in all_tasks.items if task.status in {"todo", "in_progress", "qa"}]
     )
     overdue_counts = counts_by_owner(overdue_tasks.items)
     member_results = []
