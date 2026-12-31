@@ -4,7 +4,7 @@ A client project and task tracker built for account managers, with a Next.js web
 
 ## Status
 
-- **Current slice:** S13 (`feature/final-release`) — release verification and documentation; no new features. S8-S12 are merged into `main`; see [AGENTS.md](./AGENTS.md) for the completed roadmap.
+- **Current slice:** S14 (`feature/roles-teams`) — two teams, 4-role hierarchy (`admin > ai_engineer > associate_ai_engineer > ai_intern`), `qa` task status and review rules, `allowed_statuses`, `pending_review` filter, and MCP status/role updates. No frontend changes in S14.
 
 ## Screenshot
 
@@ -167,13 +167,29 @@ The `exec -e` values override the MCP container's local defaults for this Claude
 
 In Claude Desktop, restart the app after adding the server config above. Use the server's resource picker to read `tracker://clients` or `tracker://team`, and the prompt picker to render `weekly_client_summary` or `daily_standup`. To exercise a delete, ask Claude to preview it first; inspect the target and child counts, then give a clear yes before it is allowed to call the tool with `confirm=true`.
 
+## Teams, roles, and QA workflow (S14)
+
+- Two teams (`Team Alpha` and `Team Beta`), each seeded with one `ai_engineer`, one `associate_ai_engineer`, and one `ai_intern`. Admins have no team (`team_id = null`); all other roles must belong to a team.
+- Hierarchy: `admin > ai_engineer > associate_ai_engineer > ai_intern`.
+- Task statuses: `todo`, `in_progress`, `qa`, `done`. Past-due `qa` tasks count as overdue.
+- Visibility: `admin` (and shared `MCP_API_KEY`) sees all tasks and can filter by `team`. `ai_engineer` sees own plus associates' and interns' in the same team. `associate_ai_engineer` sees own plus interns' in the same team. `ai_intern` sees only own. Unassigned tasks are admin-only.
+- Status updates: interns and associates can move their own tasks between `todo`, `in_progress`, and `qa`; choosing `done` redirects to `qa` with a message, and they cannot reopen `done`. AI engineers can set any status on their own tasks. A higher role in the same team can move a junior's `qa` task to `done` or back to `in_progress` only.
+- Reassigning a `qa` task resets it to `in_progress`. `GET /tasks` includes `allowed_statuses` per task and supports `pending_review=true` and `team=<name>`.
+- Only a logged-in admin JWT may create or update team members (role, team, active state). `GET /teams` lists teams for admin and MCP API key.
+
 ## Database Schema
 
 ```mermaid
 erDiagram
+    teams |o--o{ team_members : contains
     clients ||--o{ projects : has
     projects ||--o{ tasks : has
     team_members |o--o{ tasks : owns
+    teams {
+        int id PK
+        text name "unique, case-insensitive"
+        timestamptz created_at
+    }
     clients {
         int id PK
         text name "unique, case-insensitive"
@@ -187,10 +203,11 @@ erDiagram
     }
     team_members {
         int id PK
+        int team_id FK "nullable for admin only"
         text name
         text email "unique, case-insensitive"
         text password_hash
-        text role "admin | member"
+        text role "admin | ai_engineer | associate_ai_engineer | ai_intern"
         boolean is_active
     }
     tasks {
@@ -198,7 +215,7 @@ erDiagram
         int project_id FK
         int owner_id FK "nullable = unassigned"
         text title "unique per project, case-insensitive"
-        text status "todo | in_progress | done"
+        text status "todo | in_progress | qa | done"
         date due_date "required"
         timestamptz created_at
         timestamptz updated_at
