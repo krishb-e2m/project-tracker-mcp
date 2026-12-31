@@ -827,6 +827,16 @@ def test_role_action_matrix_complete(role_client, credentials, db_session) -> No
         == 200
     )
 
+    assoc_qa_send_back = _create_task(db_session, project_id, "priya@e2m.example", status="qa")
+    eng_send_back_resp = role_client.patch(
+        f"/tasks/{assoc_qa_send_back.id}/status",
+        json={"status": "in_progress"},
+        headers=credentials["ai_engineer"],
+    )
+    assert eng_send_back_resp.status_code == 200
+    assert eng_send_back_resp.json()["old_status"] == "qa"
+    assert eng_send_back_resp.json()["new_status"] == "in_progress"
+
     intern_qa_for_admin = _create_task(db_session, project_id, "rohan@e2m.example", status="qa")
     assert (
         role_client.patch(
