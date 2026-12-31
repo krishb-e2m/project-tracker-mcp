@@ -18,27 +18,41 @@ from app.services.tracker_service import (
 
 router = APIRouter(tags=["tasks"])
 
+TaskStatus = Literal["todo", "in_progress", "qa", "done"]
+
+
+def _actor_kwargs(principal: AuthPrincipal) -> dict:
+    if principal.kind == "mcp" or principal.role == "admin":
+        return {"actor_role": "admin", "actor_member_id": None, "actor_team_id": None}
+    return {
+        "actor_role": principal.role or "ai_intern",
+        "actor_member_id": principal.member_id,
+        "actor_team_id": principal.team_id,
+    }
+
 
 class TaskCreate(BaseModel):
     project_id: int
     title: str
     due_date: date
     owner: str | None = None
-    status: Literal["todo", "in_progress", "done"] = "todo"
+    status: TaskStatus = "todo"
 
 
 class TaskOut(BaseModel):
     id: int
     title: str
-    status: str
+    status: TaskStatus
     due_date: date
     client: str
     project: str
     owner: str | None
+    team: str | None = None
+    allowed_statuses: list[TaskStatus] = []
 
 
 class TaskStatusPatch(BaseModel):
-    status: Literal["todo", "in_progress", "done"]
+    status: TaskStatus
 
 
 class TaskDueDatePatch(BaseModel):
@@ -51,8 +65,10 @@ class TaskOwnerPatch(BaseModel):
 
 class TaskStatusUpdateOut(BaseModel):
     task_id: int
-    old_status: Literal["todo", "in_progress", "done"]
-    new_status: Literal["todo", "in_progress", "done"]
+    old_status: TaskStatus
+    new_status: TaskStatus
+    redirected_to_qa: bool = False
+    message: str | None = None
 
 
 class TaskDueDateUpdateOut(BaseModel):
@@ -65,6 +81,8 @@ class TaskOwnerUpdateOut(BaseModel):
     task_id: int
     old_owner_id: int | None
     new_owner_id: int | None
+    old_status: TaskStatus
+    new_status: TaskStatus
 
 
 class TaskDeleteOut(BaseModel):
@@ -87,7 +105,7 @@ class TaskListResponse(BaseModel):
 @router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 def post_task(
     body: TaskCreate,
-    _: AuthPrincipal = Depends(require_admin),
+    principal: AuthPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> TaskOut:
     """Create a task for an existing project."""
@@ -120,6 +138,8 @@ def post_task(
         client=task.project.client.name,
         project=task.project.name,
         owner=task.owner.name if task.owner else None,
+        team=task.owner.team.name if task.owner and task.owner.team else None,
+        allowed_statuses=tracker_service.get_allowed_statuses(task, **_actor_kwargs(principal)),
     )
 
 
@@ -130,10 +150,14 @@ def patch_task_status(
     principal: AuthPrincipal = Depends(require_auth),
     db: Session = Depends(get_db),
 ) -> TaskStatusUpdateOut:
-    """Update a task's status and return its old and new values."""
+    """Update a task's status following role, team, and QA review rules."""
     try:
-        member_id = principal.member_id if principal.role == "member" else None
-        result = tracker_service.update_task_status(db, task_id, body.status, member_id)
+        result = tracker_service.update_task_status(
+            db,
+            task_id,
+            body.status,
+            **_actor_kwargs(principal),
+        )
     except InvalidInputError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -199,26 +223,28 @@ def delete_task(
 def get_tasks(
     client: str | None = Query(default=None),
     owner: str | None = Query(default=None),
-    task_status: Literal["todo", "in_progress", "done"] | None = Query(
-        default=None, alias="status"
-    ),
+    team: str | None = Query(default=None),
+    task_status: TaskStatus | None = Query(default=None, alias="status"),
     due: Literal["overdue", "this_week", "calendar_week"] | None = Query(default=None),
     search: str | None = Query(default=None),
+    pending_review: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     principal: AuthPrincipal = Depends(require_auth),
     db: Session = Depends(get_db),
 ) -> TaskListResponse:
-    """List tasks with optional filters, IST date rules, and full counts per client."""
+    """List tasks with role visibility, team/QA filters, IST date rules, and full counts."""
     try:
         result = tracker_service.list_tasks(
             db,
             client_name=client,
             owner_name=owner,
+            team_name=team,
             status=task_status,
             due=due,
             search=search,
+            pending_review=pending_review,
             limit=limit,
-            member_id=principal.member_id if principal.role == "member" else None,
+            **_actor_kwargs(principal),
         )
     except UnknownEntityError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

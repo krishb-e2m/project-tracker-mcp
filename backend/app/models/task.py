@@ -11,7 +11,10 @@ class Task(Base):
 
     __tablename__ = "tasks"
     __table_args__ = (
-        CheckConstraint("status IN ('todo', 'in_progress', 'done')", name="ck_tasks_status"),
+        CheckConstraint(
+            "status IN ('todo', 'in_progress', 'qa', 'done')",
+            name="ck_tasks_status",
+        ),
         Index("uq_tasks_project_title_lower", "project_id", text("lower(title)"), unique=True),
     )
 

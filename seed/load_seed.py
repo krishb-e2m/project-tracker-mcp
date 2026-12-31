@@ -7,17 +7,21 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import Client, Project, Task, TeamMember
+from app.models import Client, Project, Task, Team, TeamMember
 from app.services.auth_service import hash_password
 
 IST = ZoneInfo("Asia/Kolkata")
 
+TEAMS = ["Team Alpha", "Team Beta"]
+
+# Tuple format: (name, email, role, team_name)
 TEAM_MEMBERS = [
-    ("Aarav Mehta", "aarav@e2m.example"),
-    ("Priya Nair", "priya@e2m.example"),
-    ("Rohan Kapoor", "rohan@e2m.example"),
-    ("Sneha Joshi", "sneha@e2m.example"),
-    ("Vikram Rao", "vikram@e2m.example"),
+    ("Aarav Mehta", "aarav@e2m.example", "ai_engineer", "Team Alpha"),
+    ("Priya Nair", "priya@e2m.example", "associate_ai_engineer", "Team Alpha"),
+    ("Rohan Kapoor", "rohan@e2m.example", "ai_intern", "Team Alpha"),
+    ("Sneha Joshi", "sneha@e2m.example", "ai_engineer", "Team Beta"),
+    ("Vikram Rao", "vikram@e2m.example", "associate_ai_engineer", "Team Beta"),
+    ("Meera Patel", "meera@e2m.example", "ai_intern", "Team Beta"),
 ]
 ADMIN_MEMBER = ("Project Admin", "admin@e2m.example")
 
@@ -125,26 +129,38 @@ def seed_data(
     demo_password: str | None = None,
     admin_password: str | None = None,
 ) -> dict[str, int]:
-    """Load sample clients, projects, team members, and tasks idempotently."""
+    """Load sample teams, team members, clients, projects, and tasks idempotently."""
     settings = get_settings()
     password = demo_password or settings.seed_demo_password
     admin_password = admin_password or settings.seed_admin_password
     today = datetime.now(IST).date()
 
+    teams_by_name: dict[str, Team] = {}
+    for team_name in TEAMS:
+        team = db.scalar(select(Team).where(func.lower(Team.name) == team_name.lower()))
+        if team is None:
+            team = Team(name=team_name)
+            db.add(team)
+            db.flush()
+        teams_by_name[team_name] = team
+
     members_by_email: dict[str, TeamMember] = {}
-    for name, email in TEAM_MEMBERS:
+    for name, email, role, team_name in TEAM_MEMBERS:
         existing = db.scalar(
             select(TeamMember).where(func.lower(TeamMember.email) == email.lower())
         )
         if existing is None:
-            existing = TeamMember(name=name, email=email, password_hash=hash_password(password))
+            existing = TeamMember(
+                name=name,
+                email=email,
+                password_hash=hash_password(password),
+                role=role,
+                team_id=teams_by_name[team_name].id,
+            )
             db.add(existing)
             db.flush()
         elif not bcrypt.checkpw(password.encode("utf-8"), existing.password_hash.encode("utf-8")):
             existing.password_hash = hash_password(password)
-            db.flush()
-        if existing.role != "member":
-            existing.role = "member"
             db.flush()
         members_by_email[email.lower()] = existing
 
@@ -158,13 +174,12 @@ def seed_data(
             email=admin_email,
             password_hash=hash_password(admin_password),
             role="admin",
+            team_id=None,
         )
         db.add(admin)
         db.flush()
-    else:
-        if not bcrypt.checkpw(admin_password.encode("utf-8"), admin.password_hash.encode("utf-8")):
-            admin.password_hash = hash_password(admin_password)
-        admin.role = "admin"
+    elif not bcrypt.checkpw(admin_password.encode("utf-8"), admin.password_hash.encode("utf-8")):
+        admin.password_hash = hash_password(admin_password)
         db.flush()
 
     if db.scalar(select(func.count(Client.id))) == 0:
@@ -197,6 +212,7 @@ def seed_data(
     db.commit()
 
     return {
+        "teams": db.scalar(select(func.count(Team.id))) or 0,
         "team_members": db.scalar(select(func.count(TeamMember.id))) or 0,
         "clients": db.scalar(select(func.count(Client.id))) or 0,
         "projects": db.scalar(select(func.count(Project.id))) or 0,
@@ -209,6 +225,7 @@ def main() -> None:
         counts = seed_data(db)
         print(
             "Seed complete: "
+            f"{counts['teams']} teams, "
             f"{counts['team_members']} team_members, "
             f"{counts['clients']} clients, "
             f"{counts['projects']} projects, "

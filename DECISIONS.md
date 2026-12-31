@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S12 are merged into `main` and v1.0 is tagged. S13 (`feature/final-release`) is the current slice, branched from updated `main`; it adds no product features.
+Status: S0-S13 are merged into `main`. S14 (`feature/roles-teams`) is pushed (unmerged) and S15 (`feature/teams-ui`) builds the QA and team UI on top of it, to be merged together.
 
 ## 1. What I built (2-3 lines)
 The web app tracks client projects and tasks, with separate admin and member access. A local MCP server exposes ten tools, two read-only resources, and two prompts through the same REST API.
@@ -40,9 +40,15 @@ Implemented.
 
 ```mermaid
 erDiagram
+    teams |o--o{ team_members : contains
     clients ||--o{ projects : has
     projects ||--o{ tasks : has
     team_members |o--o{ tasks : owns
+    teams {
+        int id PK
+        text name "unique, case-insensitive"
+        timestamptz created_at
+    }
     clients {
         int id PK
         text name "unique, case-insensitive"
@@ -59,17 +65,18 @@ erDiagram
         int project_id FK
         int owner_id FK "nullable = unassigned"
         text title "unique per project"
-        text status "todo, in_progress, done"
+        text status "todo, in_progress, qa, done"
         date due_date "required"
         timestamptz created_at
         timestamptz updated_at
     }
     team_members {
         int id PK
+        int team_id FK "nullable for admin only"
         text name
         text email "unique"
         text password_hash
-        text role "admin | member"
+        text role "admin | ai_engineer | associate_ai_engineer | ai_intern"
         boolean is_active
     }
 ```
@@ -80,7 +87,7 @@ erDiagram
 - Due this week: due date in the current Monday to Sunday week and status not done.
 - "Today" is calculated in one place, in the `Asia/Kolkata` timezone.
 
-Seed data: 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. Demo clients, projects, and tasks are inserted only when the database has no clients; subsequent runs preserve edits and deletions, and do not reactivate deactivated members.
+Seed data: 2 teams (`Team Alpha`, `Team Beta`), 6 demo team members (one `ai_engineer`, one `associate_ai_engineer`, and one `ai_intern` per team), 1 admin (`team_id = null`), 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. Demo clients, projects, and tasks are inserted only when the database has no clients; subsequent runs preserve edits, deletions, changed roles/teams, and inactive members.
 
 ## 4. Where AI is used and how
 - Claude Desktop chooses among ten MCP tools and can render two MCP prompts. The MCP server calls the REST API; backend code applies filters, calculates counts and IST dates, and updates tasks. The backend makes no AI model calls.

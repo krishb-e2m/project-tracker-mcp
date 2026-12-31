@@ -12,6 +12,8 @@ from app.db import SessionLocal
 from app.models import TeamMember
 from app.services.auth_service import decode_access_token
 
+Role = Literal["admin", "ai_engineer", "associate_ai_engineer", "ai_intern"]
+
 
 @dataclass(frozen=True)
 class AuthPrincipal:
@@ -20,7 +22,8 @@ class AuthPrincipal:
     kind: Literal["user", "mcp"]
     member_id: int | None = None
     email: str | None = None
-    role: Literal["admin", "member"] | None = None
+    role: Role | None = None
+    team_id: int | None = None
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -39,7 +42,7 @@ def require_auth(
 
     if x_api_key is not None:
         if hmac.compare_digest(x_api_key, settings.mcp_api_key):
-            return AuthPrincipal(kind="mcp")
+            return AuthPrincipal(kind="mcp", role="admin")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
@@ -71,6 +74,7 @@ def require_auth(
             member_id=member.id,
             email=member.email,
             role=member.role,
+            team_id=member.team_id,
         )
 
     raise HTTPException(
@@ -80,7 +84,7 @@ def require_auth(
 
 
 def require_admin(principal: AuthPrincipal = Depends(require_auth)) -> AuthPrincipal:
-    """Allow the API key and admin users, rejecting regular members."""
+    """Allow the API key and admin users, rejecting non-admin members."""
     if principal.kind == "mcp" or principal.role == "admin":
         return principal
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")

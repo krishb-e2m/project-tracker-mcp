@@ -9,6 +9,7 @@ from app.api.health import router as health_router
 from app.api.projects import router as projects_router
 from app.api.tasks import router as tasks_router
 from app.api.team_members import router as team_members_router
+from app.api.teams import router as teams_router
 from app.config import get_settings, validate_production_secrets
 
 
@@ -41,6 +42,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(teams_router)
     app.include_router(team_members_router)
     app.include_router(clients_router)
     app.include_router(projects_router)

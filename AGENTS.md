@@ -20,8 +20,9 @@ docs/project-context.txt, docs/brief.md (local only, excluded from git) and DECI
 frontend/: Next.js 16.5.3, TypeScript, App Router, src/, no Tailwind. backend/: FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 17, pytest, ruff; routes in app/api, logic in app/services, models in app/models. seed/ at repo root. mcp-server/: Python, official mcp SDK 2.x (from mcp.server import MCPServer, not FastMCP).
 
 ## Data and rules
-clients, projects, team_members, tasks (owner nullable; status todo|in_progress|done; due_date required). Names and titles are unique case-insensitively (project per client, task per project).
-Overdue: due before today and not done. Due this week: Monday to Sunday and not done. "Today" is Asia/Kolkata, calculated only in the service layer.
+teams (Team Alpha, Team Beta), clients, projects, team_members (role: admin|ai_engineer|associate_ai_engineer|ai_intern; team_id nullable for admin only, required otherwise), tasks (owner nullable; status todo|in_progress|qa|done; due_date required). Names and titles are unique case-insensitively (project per client, task per project, team name globally).
+Role hierarchy: admin > ai_engineer > associate_ai_engineer > ai_intern.
+Overdue: due before today and not done (including qa). Due this week: Monday to Sunday and not done. "Today" is Asia/Kolkata, calculated only in the service layer.
 
 ## Auth
 POST /auth/login gives a JWT. Protected routes use the existing require_auth dependency: JWT, or X-API-Key equal to MCP_API_KEY. /health and login are open. Production refuses default secrets.
@@ -42,7 +43,9 @@ Done and merged: S9 (`feature/role-ui`) role-based admin screens and member My T
 Done and merged: S10 (`feature/kanban`) admin and member Kanban views with status updates.
 Done and merged: S11 (`feature/mcp-extensions`) MCP owner updates, confirmed deletes, read-only resources, and summary prompts.
 Done and merged: S12 (`feature/ui-redesign`) responsive visual and usability redesign of the existing frontend.
-Current slice: S13 (`feature/final-release`) — final verification and release documentation only; do not add features.
+Done and merged: S13 (`feature/final-release`) final verification and release documentation.
+Done and pushed (unmerged): S14 (`feature/roles-teams`) teams, 4-role hierarchy, and QA backend.
+Current slice: S15 (`feature/teams-ui`) — QA and team UI built on `feature/roles-teams` (merge together with S14).
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
@@ -52,7 +55,12 @@ These are the approved next slices; build only the current slice and stop for re
 - S10 `feature/kanban` (merged): Table/Kanban switch on admin Board and member My Tasks; status columns with counts; native drag and drop plus status dropdown.
 - S11 `feature/mcp-extensions` (merged): retain the six existing MCP tools and add `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; add resources `tracker://clients` and `tracker://team`; add prompts `weekly_client_summary` and `daily_standup`. MCP reads and writes only through the REST API, never the database. Deletes preview with `confirm=false`; descriptions require showing the preview and waiting for a clear yes before `confirm=true`. Do not add member-management tools.
 - S12 `feature/ui-redesign` (merged): visual and usability redesign of login, role-aware navigation, Clients, Board table/Kanban, My Tasks, Team, forms, confirmations, and state displays. Plain CSS; no API, database, MCP, or dependency changes.
-- S13 `feature/final-release` (current): release verification and documentation only. Check role permissions against the local API, verify a fresh clone with `docker compose up` and no `.env` using a separate Compose project/volume, audit README and DECISIONS.md against the brief and common context, and inspect tracked files and Git history for secrets. Do not modify or delete the existing local Compose volume.
+- S13 `feature/final-release` (merged): release verification and documentation only. Check role permissions against the local API, verify a fresh clone with `docker compose up` and no `.env` using a separate Compose project/volume, audit README and DECISIONS.md against the brief and common context, and inspect tracked files and Git history for secrets. Do not modify or delete the existing local Compose volume.
+- S14 `feature/roles-teams` (pushed, unmerged): teams (`Team Alpha`, `Team Beta`), roles (`admin > ai_engineer > associate_ai_engineer > ai_intern`), `qa` task status, visibility and approval rules in `tracker_service.py`, `allowed_statuses` on task responses, `pending_review` and `team` filters, `GET /teams`, member role/team updates (admin JWT only), MCP `qa`/role types, migration `0003_teams_roles_qa` preserving existing data, and tests. No frontend changes.
+- S15 `feature/teams-ui` (current, merged together with S14): four status columns including QA in Table and Kanban driven by `allowed_statuses`, QA redirect message, Review queue with Approve/Send back, owner-labelled junior tasks in My tasks, admin team filter, and member role/team controls with readable role names.
+- S16 (planned): deploy the MCP server with a personal key per user and a Connect MCP tab.
+- S17 (planned): redesign following `DESIGN.md`.
+- S18 (planned): release.
 
 ## MCP design (S5, S6, S11)
 Calls the REST API only (API_BASE_URL, MCP_API_KEY), never the database. 10s timeout, readable errors, no automatic retry on writes, small structured results. Descriptions say when to use each tool and what it returns; search asks the user when several tasks match. The compose service runs Streamable HTTP published on 127.0.0.1; Claude Desktop uses stdio from the same code via "docker compose exec -T mcp python server.py". Never print to stdout in stdio mode. MCP is not deployed.

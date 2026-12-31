@@ -27,21 +27,25 @@ import {
   fetchProjects,
   fetchTasks,
   fetchTeamMembers,
+  fetchTeams,
   getStoredToken,
   login,
   ProjectItem,
-  setTeamMemberActive,
-  TeamMemberItem,
   TaskItem,
   TaskListResponse,
+  TaskStatus,
+  TeamItem,
+  TeamMemberItem,
   UNAUTHORIZED_EVENT,
   updateTaskDueDate,
   updateTaskOwner,
   updateTaskStatus,
+  updateTeamMember,
   UnauthorizedError,
+  UserRole,
 } from "@/lib/api";
 
-type Screen = "clients" | "board" | "my-tasks" | "team";
+type Screen = "clients" | "board" | "my-tasks" | "review" | "team";
 type TaskView = "table" | "kanban";
 
 type DeleteTarget = {
@@ -52,17 +56,46 @@ type DeleteTarget = {
   counts?: { projects?: number; tasks: number };
 };
 
-const STATUS_LABELS: Record<string, string> = {
+const ROLE_LABELS: Record<UserRole, string> = {
+  admin: "Admin",
+  ai_engineer: "AI Engineer",
+  associate_ai_engineer: "Associate AI Engineer",
+  ai_intern: "AI Intern",
+};
+
+const ROLE_OPTIONS: UserRole[] = [
+  "ai_intern",
+  "associate_ai_engineer",
+  "ai_engineer",
+  "admin",
+];
+
+const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: "To do",
   in_progress: "In progress",
+  qa: "QA",
   done: "Done",
 };
 
-const TASK_COLUMNS: { status: TaskItem["status"]; label: string }[] = [
+const TASK_COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: "todo", label: "To do" },
   { status: "in_progress", label: "In progress" },
+  { status: "qa", label: "QA" },
   { status: "done", label: "Done" },
 ];
+
+function isTaskStatus(value: string): value is TaskStatus {
+  return value === "todo" || value === "in_progress" || value === "qa" || value === "done";
+}
+
+function isUserRole(value: string): value is UserRole {
+  return (
+    value === "admin" ||
+    value === "ai_engineer" ||
+    value === "associate_ai_engineer" ||
+    value === "ai_intern"
+  );
+}
 
 export default function HomePage() {
   const [authenticated, setAuthenticated] = useState<boolean>(false);
@@ -83,16 +116,23 @@ export default function HomePage() {
   const [createClientError, setCreateClientError] = useState<string | null>(null);
 
   const [selectedClient, setSelectedClient] = useState<string>("");
+  const [selectedTeam, setSelectedTeam] = useState<string>("");
   const [dueFilter, setDueFilter] = useState<DueFilter>("all");
   const [taskView, setTaskView] = useState<TaskView>("table");
   const [taskData, setTaskData] = useState<TaskListResponse | null>(null);
   const [tasksLoading, setTasksLoading] = useState<boolean>(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
   const [statusUpdateError, setStatusUpdateError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [savingStatusTaskId, setSavingStatusTaskId] = useState<number | null>(null);
   const savingStatusTaskIdRef = useRef<number | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
 
+  const [reviewData, setReviewData] = useState<TaskListResponse | null>(null);
+  const [reviewLoading, setReviewLoading] = useState<boolean>(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const [teams, setTeams] = useState<TeamItem[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([]);
   const [optionsLoading, setOptionsLoading] = useState<boolean>(false);
@@ -105,7 +145,7 @@ export default function HomePage() {
   const [newTaskTitle, setNewTaskTitle] = useState<string>("");
   const [newTaskDueDate, setNewTaskDueDate] = useState<string>("");
   const [newTaskOwner, setNewTaskOwner] = useState<string>("");
-  const [newTaskStatus, setNewTaskStatus] = useState<"todo" | "in_progress" | "done">("todo");
+  const [newTaskStatus, setNewTaskStatus] = useState<TaskStatus>("todo");
   const [creatingTask, setCreatingTask] = useState<boolean>(false);
   const [createTaskError, setCreateTaskError] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<number | null>(null);
@@ -116,6 +156,8 @@ export default function HomePage() {
   const [newMemberName, setNewMemberName] = useState<string>("");
   const [newMemberEmail, setNewMemberEmail] = useState<string>("");
   const [newMemberPassword, setNewMemberPassword] = useState<string>("");
+  const [newMemberRole, setNewMemberRole] = useState<UserRole>("ai_intern");
+  const [newMemberTeamId, setNewMemberTeamId] = useState<string>("");
   const [creatingMember, setCreatingMember] = useState<boolean>(false);
   const [createMemberError, setCreateMemberError] = useState<string | null>(null);
   const [updatingMemberId, setUpdatingMemberId] = useState<number | null>(null);
@@ -183,9 +225,12 @@ export default function HomePage() {
     setAuthenticated(false);
     setCurrentUser(null);
     setClients([]);
+    setTeams([]);
     setTaskData(null);
+    setReviewData(null);
     setProjects([]);
     setTeamMembers([]);
+    setStatusNotice(null);
     setScreen("clients");
     setLoginError(message);
   }, []);
@@ -208,13 +253,14 @@ export default function HomePage() {
   }, [handleUnauthorized]);
 
   const loadTasks = useCallback(
-    async (clientName: string, due: DueFilter) => {
+    async (clientName: string, due: DueFilter, teamName?: string) => {
       setTasksLoading(true);
       setTasksError(null);
       setStatusUpdateError(null);
       try {
         const data = await fetchTasks({
           client: clientName || undefined,
+          team: teamName || undefined,
           due,
         });
         setTaskData(data);
@@ -231,13 +277,41 @@ export default function HomePage() {
     [handleUnauthorized]
   );
 
+  const loadReviewQueue = useCallback(
+    async (teamName?: string) => {
+      setReviewLoading(true);
+      setReviewError(null);
+      try {
+        const data = await fetchTasks({
+          pendingReview: true,
+          team: teamName || undefined,
+        });
+        setReviewData(data);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          handleUnauthorized(err.message);
+        } else {
+          setReviewError(err instanceof Error ? err.message : "Failed to load review queue");
+        }
+      } finally {
+        setReviewLoading(false);
+      }
+    },
+    [handleUnauthorized]
+  );
+
   const loadBoardOptions = useCallback(async () => {
     setOptionsLoading(true);
     setOptionsError(null);
     try {
-      const [projectList, memberList] = await Promise.all([fetchProjects(), fetchTeamMembers()]);
+      const [projectList, memberList, teamList] = await Promise.all([
+        fetchProjects(),
+        fetchTeamMembers(),
+        fetchTeams(),
+      ]);
       setProjects(projectList);
       setTeamMembers(memberList);
+      setTeams(teamList);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized(err.message);
@@ -253,7 +327,12 @@ export default function HomePage() {
     setTeamMembersLoading(true);
     setTeamMembersError(null);
     try {
-      setTeamMembers(await fetchTeamMembers());
+      const [memberList, teamList] = await Promise.all([
+        fetchTeamMembers(),
+        fetchTeams(),
+      ]);
+      setTeamMembers(memberList);
+      setTeams(teamList);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized(err.message);
@@ -311,9 +390,22 @@ export default function HomePage() {
   useEffect(() => {
     if (!authenticated || (screen !== "board" && screen !== "my-tasks")) return;
     const client = screen === "my-tasks" ? "" : selectedClient;
-    const run = Promise.resolve().then(() => loadTasks(client, dueFilter));
+    const team = screen === "board" ? selectedTeam : "";
+    const run = Promise.resolve().then(() => loadTasks(client, dueFilter, team));
     void run;
-  }, [authenticated, screen, selectedClient, dueFilter, loadTasks]);
+  }, [authenticated, screen, selectedClient, selectedTeam, dueFilter, loadTasks]);
+
+  useEffect(() => {
+    if (!authenticated || screen !== "review") return;
+    const team = currentUser?.role === "admin" ? selectedTeam : "";
+    const run = Promise.resolve().then(() => {
+      void loadReviewQueue(team);
+      if (currentUser?.role === "admin") {
+        void loadBoardOptions();
+      }
+    });
+    void run;
+  }, [authenticated, screen, selectedTeam, currentUser?.role, loadReviewQueue, loadBoardOptions]);
 
   useEffect(() => {
     if (!authenticated || screen !== "board") return;
@@ -352,12 +444,16 @@ export default function HomePage() {
     setAuthenticated(false);
     setCurrentUser(null);
     setClients([]);
+    setTeams([]);
     setTaskData(null);
+    setReviewData(null);
     setProjects([]);
     setTeamMembers([]);
     setSelectedClient("");
+    setSelectedTeam("");
     setDueFilter("all");
     setTaskView("table");
+    setStatusNotice(null);
     setLoginError(null);
   }
 
@@ -390,7 +486,7 @@ export default function HomePage() {
     try {
       await createProject(selectedClient || newProjectClient, newProjectName);
       setNewProjectName("");
-      await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter)]);
+      await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter, selectedTeam)]);
     } catch (err) {
       setCreateProjectError(err instanceof Error ? err.message : "Failed to create project");
     } finally {
@@ -414,7 +510,7 @@ export default function HomePage() {
       setNewTaskDueDate("");
       setNewTaskOwner("");
       setNewTaskStatus("todo");
-      await loadTasks(selectedClient, dueFilter);
+      await loadTasks(selectedClient, dueFilter, selectedTeam);
     } catch (err) {
       setCreateTaskError(err instanceof Error ? err.message : "Failed to create task");
     } finally {
@@ -422,39 +518,33 @@ export default function HomePage() {
     }
   }
 
-  async function handleTaskStatusChange(taskId: number, status: TaskItem["status"]) {
+  async function handleTaskStatusChange(taskId: number, status: TaskStatus) {
     if (savingStatusTaskIdRef.current !== null || updatingTaskId !== null) return;
-    const task = taskData?.items.find((item) => item.id === taskId);
-    if (!task || task.status === status) return;
+    const task =
+      taskData?.items.find((item) => item.id === taskId) ??
+      reviewData?.items.find((item) => item.id === taskId);
+    if (!task || task.status === status || !task.allowed_statuses.includes(status)) return;
 
     savingStatusTaskIdRef.current = taskId;
     setSavingStatusTaskId(taskId);
     setStatusUpdateError(null);
+    setStatusNotice(null);
     setDraggedTaskId(null);
-    setTaskData((current) =>
-      current
-        ? {
-            ...current,
-            items: current.items.map((item) =>
-              item.id === taskId ? { ...item, status } : item
-            ),
-          }
-        : current
-    );
     try {
-      await updateTaskStatus(taskId, status);
-      await loadTasks(screen === "my-tasks" ? "" : selectedClient, dueFilter);
+      const result = await updateTaskStatus(taskId, status);
+      if (result.redirected_to_qa && result.message) {
+        setStatusNotice(result.message);
+      }
+      if (screen === "review") {
+        await loadReviewQueue(currentUser?.role === "admin" ? selectedTeam : "");
+      } else {
+        await loadTasks(
+          screen === "my-tasks" ? "" : selectedClient,
+          dueFilter,
+          screen === "board" ? selectedTeam : ""
+        );
+      }
     } catch (err) {
-      setTaskData((current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) =>
-                item.id === taskId ? { ...item, status: task.status } : item
-              ),
-            }
-          : current
-      );
       setStatusUpdateError(err instanceof Error ? err.message : "Failed to update task status");
     } finally {
       savingStatusTaskIdRef.current = null;
@@ -467,18 +557,23 @@ export default function HomePage() {
       event.preventDefault();
       return;
     }
+    const task = taskData?.items.find((item) => item.id === taskId);
+    if (!task || task.allowed_statuses.length === 0) {
+      event.preventDefault();
+      return;
+    }
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", String(taskId));
     setDraggedTaskId(taskId);
   }
 
-  function handleTaskDrop(event: DragEvent<HTMLElement>, status: TaskItem["status"]) {
+  function handleTaskDrop(event: DragEvent<HTMLElement>, status: TaskStatus) {
     event.preventDefault();
     if (savingStatusTaskIdRef.current !== null || updatingTaskId !== null) return;
     const taskId = Number(event.dataTransfer.getData("text/plain"));
     if (!Number.isInteger(taskId) || taskId <= 0) return;
     const task = taskData?.items.find((item) => item.id === taskId);
-    if (task && task.status !== status) {
+    if (task && task.status !== status && task.allowed_statuses.includes(status)) {
       void handleTaskStatusChange(taskId, status);
     }
     setDraggedTaskId(null);
@@ -495,7 +590,7 @@ export default function HomePage() {
         delete next[taskId];
         return next;
       });
-      await loadTasks(selectedClient, dueFilter);
+      await loadTasks(selectedClient, dueFilter, selectedTeam);
     } catch (err) {
       setTasksError(err instanceof Error ? err.message : "Failed to update task due date");
     } finally {
@@ -509,7 +604,7 @@ export default function HomePage() {
     setTasksError(null);
     try {
       await updateTaskOwner(taskId, value ? Number(value) : null);
-      await loadTasks(selectedClient, dueFilter);
+      await loadTasks(selectedClient, dueFilter, selectedTeam);
     } catch (err) {
       setTasksError(err instanceof Error ? err.message : "Failed to update task owner");
     } finally {
@@ -526,10 +621,14 @@ export default function HomePage() {
         name: newMemberName,
         email: newMemberEmail,
         password: newMemberPassword,
+        role: newMemberRole,
+        team_id: newMemberRole === "admin" ? null : Number(newMemberTeamId),
       });
       setNewMemberName("");
       setNewMemberEmail("");
       setNewMemberPassword("");
+      setNewMemberRole("ai_intern");
+      setNewMemberTeamId("");
       await loadTeamMembers();
     } catch (err) {
       setCreateMemberError(err instanceof Error ? err.message : "Failed to add team member");
@@ -542,12 +641,47 @@ export default function HomePage() {
     setUpdatingMemberId(member.id);
     setTeamMembersError(null);
     try {
-      const updated = await setTeamMemberActive(member.id, !member.is_active);
+      const updated = await updateTeamMember(member.id, { is_active: !member.is_active });
       setTeamMembers((current) =>
         current.map((item) => (item.id === updated.id ? updated : item))
       );
     } catch (err) {
       setTeamMembersError(err instanceof Error ? err.message : "Failed to update team member");
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  }
+
+  async function handleTeamMemberRoleChange(member: TeamMemberItem, role: UserRole) {
+    setUpdatingMemberId(member.id);
+    setTeamMembersError(null);
+    try {
+      const fallbackTeamId =
+        member.team_id ?? (teams.length > 0 ? teams[0].id : null);
+      const updated = await updateTeamMember(member.id, {
+        role,
+        team_id: role === "admin" ? null : fallbackTeamId,
+      });
+      setTeamMembers((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setTeamMembersError(err instanceof Error ? err.message : "Failed to update role");
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  }
+
+  async function handleTeamMemberTeamChange(member: TeamMemberItem, teamId: number) {
+    setUpdatingMemberId(member.id);
+    setTeamMembersError(null);
+    try {
+      const updated = await updateTeamMember(member.id, { team_id: teamId });
+      setTeamMembers((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setTeamMembersError(err instanceof Error ? err.message : "Failed to update team");
     } finally {
       setUpdatingMemberId(null);
     }
@@ -590,9 +724,13 @@ export default function HomePage() {
       const deletedKind = deleteTarget.kind;
       setDeleteTarget(null);
       if (deletedKind === "task") {
-        await loadTasks(screen === "my-tasks" ? "" : selectedClient, dueFilter);
+        await loadTasks(
+          screen === "my-tasks" ? "" : selectedClient,
+          dueFilter,
+          screen === "board" ? selectedTeam : ""
+        );
       } else if (deletedKind === "project") {
-        await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter)]);
+        await Promise.all([loadBoardOptions(), loadTasks(selectedClient, dueFilter, selectedTeam)]);
       } else {
         await loadClients();
         setSelectedClient("");
@@ -613,17 +751,27 @@ export default function HomePage() {
     (project) => !selectedClient || project.client === selectedClient
   );
 
+  const canReview =
+    currentUser?.role === "admin" ||
+    currentUser?.role === "ai_engineer" ||
+    currentUser?.role === "associate_ai_engineer";
+
   const pageTitle: Record<Screen, string> = {
     clients: "Clients",
     board: "Board",
     "my-tasks": "My tasks",
+    review: "Review queue",
     team: "Team",
   };
   const pageDescription: Record<Screen, string> = {
     clients: "Keep client relationships and project work in one place.",
-    board: "Track work across clients, projects, and owners.",
-    "my-tasks": "Your assigned work, with status and due dates at a glance.",
-    team: "Manage team access and account status.",
+    board: "Track work across clients, projects, teams, and owners.",
+    "my-tasks":
+      currentUser?.role === "ai_intern"
+        ? "Your assigned work, with status and due dates at a glance."
+        : "Your work and your team's junior tasks, with status and due dates.",
+    review: "Tasks in QA waiting for your approval or feedback.",
+    team: "Manage team access, roles, teams, and account status.",
   };
 
   function renderPrimaryNavigation(className: string) {
@@ -632,9 +780,15 @@ export default function HomePage() {
         ? [
             { screen: "clients", label: "Clients" },
             { screen: "board", label: "Board" },
+            { screen: "review", label: "Review queue" },
             { screen: "team", label: "Team" },
           ]
-        : [{ screen: "my-tasks", label: "My tasks" }];
+        : canReview
+          ? [
+              { screen: "my-tasks", label: "My tasks" },
+              { screen: "review", label: "Review queue" },
+            ]
+          : [{ screen: "my-tasks", label: "My tasks" }];
 
     return (
       <nav className={className} aria-label="Primary navigation">
@@ -645,6 +799,7 @@ export default function HomePage() {
             className={`nav-link ${screen === item.screen ? "nav-link-active" : ""}`}
             aria-current={screen === item.screen ? "page" : undefined}
             onClick={() => {
+              setStatusNotice(null);
               if (item.screen === "board") {
                 openBoard(selectedClient);
               } else {
@@ -693,7 +848,13 @@ export default function HomePage() {
           <button
             type="button"
             className="button button-secondary"
-            onClick={() => void loadTasks(canManage ? selectedClient : "", dueFilter)}
+            onClick={() =>
+              void loadTasks(
+                canManage ? selectedClient : "",
+                dueFilter,
+                canManage ? selectedTeam : ""
+              )
+            }
           >
             Retry
           </button>
@@ -707,17 +868,24 @@ export default function HomePage() {
       (task) => dueFilter === "all" || task.status !== "done"
     );
     const statusControlsDisabled = savingStatusTaskId !== null || updatingTaskId !== null;
-    const draggedTaskStatus = taskData.items.find(
-      (task) => task.id === draggedTaskId
-    )?.status;
+    const draggedTask = taskData.items.find((task) => task.id === draggedTaskId);
+
+    function statusOptionsForTask(task: TaskItem): TaskStatus[] {
+      const allowed = task.allowed_statuses;
+      return TASK_COLUMNS.map((c) => c.status).filter(
+        (s) => s === task.status || allowed.includes(s)
+      );
+    }
 
     function renderKanbanCard(task: TaskItem) {
       const isOverdue = task.due_date < today && task.status !== "done";
+      const options = statusOptionsForTask(task);
+      const canMove = task.allowed_statuses.some((s) => s !== task.status);
       return (
         <article
           key={task.id}
           className={`kanban-task ${draggedTaskId === task.id ? "kanban-task-dragging" : ""}`}
-          draggable={!statusControlsDisabled}
+          draggable={!statusControlsDisabled && canMove}
           onDragStart={(event) => handleTaskDragStart(event, task.id)}
           onDragEnd={() => setDraggedTaskId(null)}
           aria-label={`Task card: ${task.title}`}
@@ -739,39 +907,47 @@ export default function HomePage() {
               <dt>Project</dt>
               <dd>{task.project}</dd>
             </div>
+            {canManage && task.team && (
+              <div>
+                <dt>Team</dt>
+                <dd>{task.team}</dd>
+              </div>
+            )}
             <div>
               <dt>Owner</dt>
               <dd>{task.owner ?? "Unassigned"}</dd>
             </div>
             <div>
               <dt>Due</dt>
-              <dd
-                className={`task-date ${isOverdue ? "overdue-date" : ""}`}
-              >
+              <dd className={`task-date ${isOverdue ? "overdue-date" : ""}`}>
                 {task.due_date}
               </dd>
             </div>
           </dl>
           <div className="kanban-task-status">
             <label htmlFor={`kanban-status-${task.id}`}>Status</label>
-            <select
-              id={`kanban-status-${task.id}`}
-              className="select inline-select"
-              value={task.status}
-              disabled={statusControlsDisabled}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value === "todo" || value === "in_progress" || value === "done") {
-                  void handleTaskStatusChange(task.id, value);
-                }
-              }}
-            >
-              {TASK_COLUMNS.map((column) => (
-                <option key={column.status} value={column.status}>
-                  {column.label}
-                </option>
-              ))}
-            </select>
+            {canMove ? (
+              <select
+                id={`kanban-status-${task.id}`}
+                className="select inline-select"
+                value={task.status}
+                disabled={statusControlsDisabled}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isTaskStatus(value)) {
+                    void handleTaskStatusChange(task.id, value);
+                  }
+                }}
+              >
+                {options.map((value) => (
+                  <option key={value} value={value}>
+                    {STATUS_LABELS[value]}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="status-badge">{STATUS_LABELS[task.status]}</span>
+            )}
             {savingStatusTaskId === task.id && (
               <span className="kanban-saving">Saving...</span>
             )}
@@ -791,6 +967,11 @@ export default function HomePage() {
             Showing the first {taskData.items.length} of {taskData.total} matching tasks (limit
             200). Filter by client or due date to narrow results. Kanban counts show these
             displayed tasks.
+          </div>
+        )}
+        {statusNotice && (
+          <div className="status-box status-info" role="status">
+            {statusNotice}
           </div>
         )}
         {statusUpdateError && (
@@ -816,18 +997,17 @@ export default function HomePage() {
                     (task) => task.status === column.status
                   );
                   const excludesDone = column.status === "done" && dueFilter !== "all";
+                  const canDropHere =
+                    draggedTask !== undefined &&
+                    draggedTask.status !== column.status &&
+                    draggedTask.allowed_statuses.includes(column.status);
                   return (
                     <section
                       key={column.status}
-                      className={`kanban-column ${
-                        draggedTaskStatus !== undefined &&
-                        draggedTaskStatus !== column.status
-                          ? "kanban-column-ready"
-                          : ""
-                      }`}
+                      className={`kanban-column ${canDropHere ? "kanban-column-ready" : ""}`}
                       aria-label={`${column.label}, ${columnTasks.length} tasks`}
                       onDragOver={(event) => {
-                        if (!statusControlsDisabled && draggedTaskId !== null) {
+                        if (!statusControlsDisabled && canDropHere) {
                           event.preventDefault();
                           event.dataTransfer.dropEffect = "move";
                         }
@@ -860,7 +1040,7 @@ export default function HomePage() {
         ) : visibleTasks.length === 0 ? (
           <div className="status-box empty-state">
             <strong>No tasks match these filters.</strong>
-            <span>Try another client or due-date filter.</span>
+            <span>Try another client, team, or due-date filter.</span>
           </div>
         ) : (
           <>
@@ -875,14 +1055,15 @@ export default function HomePage() {
             >
               <table className="task-table">
                 <caption className="sr-only">
-                  {canManage ? "Tasks on the client board" : "Your assigned tasks"}
+                  {canManage ? "Tasks on the client board" : "Your visible tasks"}
                 </caption>
                 <thead>
                 <tr>
                   <th>Client</th>
                   <th>Project</th>
                   <th>Task</th>
-                  {canManage && <th>Owner</th>}
+                  {canManage && <th>Team</th>}
+                  <th>Owner</th>
                   <th>Status</th>
                   <th>Due</th>
                   {canManage && <th>Actions</th>}
@@ -891,12 +1072,15 @@ export default function HomePage() {
               <tbody>
                 {visibleTasks.map((task) => {
                   const isOverdue = task.due_date < taskData.today && task.status !== "done";
+                  const options = statusOptionsForTask(task);
+                  const canMove = task.allowed_statuses.some((s) => s !== task.status);
                   return (
                     <tr key={task.id}>
                       <td>{task.client}</td>
                       <td>{task.project}</td>
                       <td>{task.title}</td>
-                      {canManage && (
+                      {canManage && <td>{task.team ?? "—"}</td>}
+                      {canManage ? (
                         <td>
                           <select
                             className="select inline-select"
@@ -924,26 +1108,32 @@ export default function HomePage() {
                               ))}
                           </select>
                         </td>
+                      ) : (
+                        <td>{task.owner ?? "Unassigned"}</td>
                       )}
                       <td>
-                        <select
-                          className="select inline-select"
-                          aria-label={`Change status for ${task.title}`}
-                          value={task.status}
-                          disabled={statusControlsDisabled}
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            if (value === "todo" || value === "in_progress" || value === "done") {
-                              void handleTaskStatusChange(task.id, value);
-                            }
-                          }}
-                        >
-                          {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
+                        {canMove ? (
+                          <select
+                            className="select inline-select"
+                            aria-label={`Change status for ${task.title}`}
+                            value={task.status}
+                            disabled={statusControlsDisabled}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              if (isTaskStatus(value)) {
+                                void handleTaskStatusChange(task.id, value);
+                              }
+                            }}
+                          >
+                            {options.map((value) => (
+                              <option key={value} value={value}>
+                                {STATUS_LABELS[value]}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="status-badge">{STATUS_LABELS[task.status]}</span>
+                        )}
                       </td>
                       <td className={isOverdue ? "overdue-date due-cell" : "due-date due-cell"}>
                         {isOverdue && <span className="overdue-label">Overdue</span>}
@@ -1135,7 +1325,10 @@ export default function HomePage() {
           </span>
           <span className="sidebar-user">
             <strong>{currentUser?.name}</strong>
-            <span>{currentUser?.role === "admin" ? "Administrator" : "Team member"}</span>
+            <span>
+              {currentUser ? ROLE_LABELS[currentUser.role] : ""}
+              {currentUser?.team ? ` · ${currentUser.team}` : ""}
+            </span>
           </span>
           <button
             type="button"
@@ -1157,7 +1350,7 @@ export default function HomePage() {
             </span>
             <span className="brand-copy">
               <strong>Project Tracker</strong>
-              <small>{currentUser?.role === "admin" ? "Admin" : "Member"}</small>
+              <small>{currentUser ? ROLE_LABELS[currentUser.role] : ""}</small>
             </span>
           </div>
           <span className="mobile-user-label">
@@ -1303,6 +1496,25 @@ export default function HomePage() {
                   {clients.map((c) => (
                     <option key={c.id} value={c.name}>
                       {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="toolbar-group client-filter-group">
+                <label htmlFor="team-select" className="toolbar-label">
+                  Team:
+                </label>
+                <select
+                  id="team-select"
+                  className="select"
+                  value={selectedTeam}
+                  onChange={(e) => setSelectedTeam(e.target.value)}
+                >
+                  <option value="">All teams</option>
+                  {teams.map((team) => (
+                    <option key={team.id} value={team.name}>
+                      {team.name}
                     </option>
                   ))}
                 </select>
@@ -1472,7 +1684,7 @@ export default function HomePage() {
                       value={newTaskStatus}
                       onChange={(e) => {
                         const value = e.target.value;
-                        if (value === "todo" || value === "in_progress" || value === "done") {
+                        if (isTaskStatus(value)) {
                           setNewTaskStatus(value);
                         }
                       }}
@@ -1480,6 +1692,7 @@ export default function HomePage() {
                     >
                       <option value="todo">To do</option>
                       <option value="in_progress">In progress</option>
+                      <option value="qa">QA</option>
                       <option value="done">Done</option>
                     </select>
                   </div>
@@ -1539,7 +1752,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {currentUser?.role === "member" && screen === "my-tasks" && (
+        {currentUser && currentUser.role !== "admin" && screen === "my-tasks" && (
           <div>
             <div className="toolbar">
               <div className="toolbar-group" role="group" aria-label="Task due filter">
@@ -1564,6 +1777,145 @@ export default function HomePage() {
               {renderTaskViewToggle()}
             </div>
             {renderTaskResults(false)}
+          </div>
+        )}
+
+        {canReview && screen === "review" && (
+          <div>
+            {currentUser?.role === "admin" && (
+              <div className="toolbar">
+                <div className="toolbar-group client-filter-group">
+                  <label htmlFor="review-team-select" className="toolbar-label">
+                    Team:
+                  </label>
+                  <select
+                    id="review-team-select"
+                    className="select"
+                    value={selectedTeam}
+                    onChange={(e) => setSelectedTeam(e.target.value)}
+                  >
+                    <option value="">All teams</option>
+                    {teams.map((team) => (
+                      <option key={team.id} value={team.name}>
+                        {team.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+            {statusUpdateError && (
+              <div className="status-box status-error" role="alert">
+                {statusUpdateError}
+              </div>
+            )}
+            {reviewLoading && (
+              <div className="status-box loading-box" role="status" aria-live="polite">
+                <span className="loading-indicator" aria-hidden="true" />
+                Loading review queue...
+              </div>
+            )}
+            {!reviewLoading && reviewError && (
+              <div className="status-box status-error" role="alert">
+                {reviewError}{" "}
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() =>
+                    void loadReviewQueue(currentUser?.role === "admin" ? selectedTeam : "")
+                  }
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {!reviewLoading && !reviewError && reviewData && (
+              <>
+                <p className="meta task-summary">
+                  <strong>{reviewData.total}</strong>{" "}
+                  {reviewData.total === 1 ? "task" : "tasks"} waiting for your review
+                </p>
+                {reviewData.items.length === 0 ? (
+                  <div className="status-box empty-state">
+                    <strong>No tasks waiting for your review.</strong>
+                    <span>Tasks sent to QA will appear here for approval or feedback.</span>
+                  </div>
+                ) : (
+                  <>
+                    <p className="table-scroll-hint">
+                      On narrow screens, scroll the table sideways to see all columns.
+                    </p>
+                    <div
+                      className="table-wrap"
+                      role="region"
+                      aria-label="Scrollable review queue table"
+                      tabIndex={0}
+                    >
+                      <table className="task-table">
+                        <caption className="sr-only">Tasks waiting for QA review</caption>
+                        <thead>
+                          <tr>
+                            <th>Client</th>
+                            <th>Project</th>
+                            <th>Task</th>
+                            {currentUser?.role === "admin" && <th>Team</th>}
+                            <th>Owner</th>
+                            <th>Due</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {reviewData.items.map((task) => {
+                            const isOverdue = task.due_date < reviewData.today;
+                            const canApprove = task.allowed_statuses.includes("done");
+                            const canSendBack = task.allowed_statuses.includes("in_progress");
+                            return (
+                              <tr key={task.id}>
+                                <td>{task.client}</td>
+                                <td>{task.project}</td>
+                                <td>{task.title}</td>
+                                {currentUser?.role === "admin" && <td>{task.team ?? "—"}</td>}
+                                <td>{task.owner ?? "Unassigned"}</td>
+                                <td className={isOverdue ? "overdue-date due-cell" : "due-date due-cell"}>
+                                  {isOverdue && <span className="overdue-label">Overdue</span>}
+                                  {task.due_date}
+                                </td>
+                                <td>
+                                  <div className="review-actions">
+                                    {canApprove && (
+                                      <button
+                                        type="button"
+                                        className="button button-small"
+                                        disabled={savingStatusTaskId !== null}
+                                        onClick={() => void handleTaskStatusChange(task.id, "done")}
+                                      >
+                                        {savingStatusTaskId === task.id ? "Saving..." : "Approve"}
+                                      </button>
+                                    )}
+                                    {canSendBack && (
+                                      <button
+                                        type="button"
+                                        className="button button-secondary button-small"
+                                        disabled={savingStatusTaskId !== null}
+                                        onClick={() =>
+                                          void handleTaskStatusChange(task.id, "in_progress")
+                                        }
+                                      >
+                                        Send back
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
           </div>
         )}
 
@@ -1609,6 +1961,48 @@ export default function HomePage() {
                   />
                   <span className="meta">At least 8 characters.</span>
                 </div>
+                <div className="field">
+                  <label htmlFor="new-member-role">Role</label>
+                  <select
+                    id="new-member-role"
+                    className="select"
+                    value={newMemberRole}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (isUserRole(value)) {
+                        setNewMemberRole(value);
+                        if (value === "admin") setNewMemberTeamId("");
+                      }
+                    }}
+                    disabled={creatingMember}
+                  >
+                    {ROLE_OPTIONS.map((role) => (
+                      <option key={role} value={role}>
+                        {ROLE_LABELS[role]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {newMemberRole !== "admin" && (
+                  <div className="field">
+                    <label htmlFor="new-member-team">Team</label>
+                    <select
+                      id="new-member-team"
+                      className="select"
+                      value={newMemberTeamId}
+                      onChange={(event) => setNewMemberTeamId(event.target.value)}
+                      required
+                      disabled={creatingMember}
+                    >
+                      <option value="">Choose a team</option>
+                      {teams.map((team) => (
+                        <option key={team.id} value={team.id}>
+                          {team.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 {createMemberError && (
                   <div className="status-box status-error" role="alert">
                     {createMemberError}
@@ -1662,6 +2056,7 @@ export default function HomePage() {
                       <th>Name</th>
                       <th>Email</th>
                       <th>Role</th>
+                      <th>Team</th>
                       <th>Status</th>
                       <th>Actions</th>
                     </tr>
@@ -1671,7 +2066,54 @@ export default function HomePage() {
                       <tr key={member.id}>
                         <td>{member.name}</td>
                         <td>{member.email}</td>
-                        <td>{member.role === "admin" ? "Admin" : "Member"}</td>
+                        <td>
+                          {member.role === "admin" ? (
+                            ROLE_LABELS.admin
+                          ) : (
+                            <select
+                              className="select inline-select"
+                              aria-label={`Change role for ${member.name}`}
+                              value={member.role}
+                              disabled={updatingMemberId === member.id}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                if (isUserRole(value)) {
+                                  void handleTeamMemberRoleChange(member, value);
+                                }
+                              }}
+                            >
+                              {ROLE_OPTIONS.map((role) => (
+                                <option key={role} value={role}>
+                                  {ROLE_LABELS[role]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                        <td>
+                          {member.role === "admin" ? (
+                            <span className="meta">No team</span>
+                          ) : (
+                            <select
+                              className="select inline-select"
+                              aria-label={`Change team for ${member.name}`}
+                              value={member.team_id ?? ""}
+                              disabled={updatingMemberId === member.id}
+                              onChange={(event) => {
+                                const nextTeamId = Number(event.target.value);
+                                if (Number.isInteger(nextTeamId) && nextTeamId > 0) {
+                                  void handleTeamMemberTeamChange(member, nextTeamId);
+                                }
+                              }}
+                            >
+                              {teams.map((team) => (
+                                <option key={team.id} value={team.id}>
+                                  {team.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
                         <td>
                           <span
                             className={`member-status ${

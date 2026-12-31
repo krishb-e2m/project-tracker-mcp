@@ -257,6 +257,8 @@ def test_update_task_status_and_due_date(authed_client) -> None:
         "task_id": task_id,
         "old_status": "todo",
         "new_status": "in_progress",
+        "redirected_to_qa": False,
+        "message": None,
     }
 
     due_date_update = client.patch(
