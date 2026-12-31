@@ -6,17 +6,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.config import get_settings
 from app.main import app
-from app.models import Client, Project, Task
+from app.models import Client, Project, Task, TeamMember
 from app.services import tracker_service
+from app.services.auth_service import issue_personal_mcp_key
 from seed.load_seed import seed_data
 
 
 @pytest.fixture()
 def authed_client(db_session):
-    """FastAPI TestClient with isolated test DB and X-API-Key header."""
+    """FastAPI TestClient with isolated test DB and an admin personal MCP key."""
     seed_data(db_session)
+    admin = db_session.scalar(
+        select(TeamMember).where(func.lower(TeamMember.email) == "admin@e2m.example")
+    )
+    assert admin is not None
+    raw_key, _ = issue_personal_mcp_key(db_session, admin.id)
 
     with Session(
         bind=db_session.connection(),
@@ -29,7 +34,7 @@ def authed_client(db_session):
         app.dependency_overrides[get_db] = _override_get_db
         try:
             with TestClient(app) as client:
-                yield client, {"X-API-Key": get_settings().mcp_api_key}
+                yield client, {"Authorization": f"Bearer {raw_key}"}
         finally:
             app.dependency_overrides.clear()
 
