@@ -1018,10 +1018,14 @@ export default function HomePage() {
       <main className="auth-shell">
         <section className="auth-card">
           <div className="brand-lockup">
-            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
             <span className="brand-copy">
               <strong>Project Tracker</strong>
-              <small>CLIENT WORKSPACE</small>
+              <small>Client workspace</small>
             </span>
           </div>
           <div className="status-box loading-box" role="status" aria-live="polite">
@@ -1038,14 +1042,18 @@ export default function HomePage() {
       <main className="auth-shell">
         <section className="auth-card">
           <div className="brand-lockup">
-            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
             <span className="brand-copy">
               <strong>Project Tracker</strong>
-              <small>CLIENT WORKSPACE</small>
+              <small>Client workspace</small>
             </span>
           </div>
           <div className="auth-intro">
-            <p className="eyebrow">TEAM SIGN IN</p>
+            <p className="eyebrow">Team sign in</p>
             <h1>Welcome back</h1>
             <p className="subtitle">Sign in with your team member account.</p>
           </div>
@@ -1109,13 +1117,17 @@ export default function HomePage() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden="true">PT</span>
+          <span className="brand-mark" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
           <span className="brand-copy">
             <strong>Project Tracker</strong>
-            <small>CLIENT WORKSPACE</small>
+            <small>Client workspace</small>
           </span>
         </div>
-        <p className="sidebar-label">WORKSPACE</p>
+        <p className="sidebar-label">Workspace</p>
         {renderPrimaryNavigation("sidebar-nav")}
         <div className="sidebar-footer">
           <span className="user-monogram" aria-hidden="true">
@@ -1138,10 +1150,14 @@ export default function HomePage() {
       <main className="workspace-main">
         <header className="mobile-topbar">
           <div className="brand-lockup">
-            <span className="brand-mark" aria-hidden="true">PT</span>
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
             <span className="brand-copy">
               <strong>Project Tracker</strong>
-              <small>{currentUser?.role === "admin" ? "ADMIN" : "MEMBER"}</small>
+              <small>{currentUser?.role === "admin" ? "Admin" : "Member"}</small>
             </span>
           </div>
           <span className="mobile-user-label">
@@ -1161,7 +1177,7 @@ export default function HomePage() {
           <header className="page-heading">
             <div>
               <p className="eyebrow">
-                {currentUser?.role === "admin" ? "ACCOUNT MANAGEMENT" : "YOUR WORKSPACE"}
+                {currentUser?.role === "admin" ? "Account management" : "Your workspace"}
               </p>
               <h1>{pageTitle[screen]}</h1>
               <p className="page-description">{pageDescription[screen]}</p>
@@ -1170,7 +1186,7 @@ export default function HomePage() {
 
           <section className="content-panel">
         {currentUser?.role === "admin" && screen === "clients" && (
-          <div>
+          <div className="clients-screen">
             <div className="toolbar">
               <button
                 type="button"
@@ -1243,7 +1259,7 @@ export default function HomePage() {
                       onClick={() => openBoard(client.name)}
                     >
                       <strong>{client.name}</strong>
-                      <span className="client-card-hint">Open board &rarr;</span>
+                      <span className="client-card-hint">Open board</span>
                     </button>
                     <button
                       type="button"
@@ -1267,7 +1283,7 @@ export default function HomePage() {
         )}
 
         {currentUser?.role === "admin" && screen === "board" && (
-          <div>
+          <div className="board-screen">
             <div className="toolbar">
               <div className="toolbar-group client-filter-group">
                 <label htmlFor="client-select" className="toolbar-label">
@@ -1315,6 +1331,8 @@ export default function HomePage() {
               </div>
               {renderTaskViewToggle()}
             </div>
+
+            {renderTaskResults(true)}
 
             <div className="create-grid">
               <section className="create-panel">
@@ -1518,7 +1536,6 @@ export default function HomePage() {
               )}
             </section>
 
-            {renderTaskResults(true)}
           </div>
         )}
 
@@ -1551,7 +1568,7 @@ export default function HomePage() {
         )}
 
         {currentUser?.role === "admin" && screen === "team" && (
-          <div>
+          <div className="team-screen">
             <section className="create-panel">
               <h2>Add team member</h2>
               <form className="form-stack" onSubmit={(event) => void handleCreateTeamMember(event)}>
