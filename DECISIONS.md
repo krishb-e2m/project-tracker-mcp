@@ -1,49 +1,46 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S15 are merged into `main`. S16 (`feature/personal-mcp`) replaces the shared `MCP_API_KEY` with per-user personal MCP keys, adds a remote-ready Streamable HTTP MCP server with `/health` and per-request Bearer auth, and adds the **Connect MCP** tab for all roles.
+Status: S0–S16 and PR #21 (`feature/redesign-frontend`, shadcn/ui monochromatic redesign) are merged into `main`. S18 (`feature/s18-release`) performs final release verification, documentation updates, and gap checking.
 
 ## 1. What I built (2-3 lines)
-The web app tracks client projects and tasks, with separate admin and member access. A local MCP server exposes ten tools, two read-only resources, and two prompts through the same REST API.
-The backend applies access control, validation, task/date rules, and confirmed deletes; it makes no AI model calls.
-
-Mentor-requested changes: S8 added roles, member management, and confirmed deletion endpoints; S10 added Kanban; S11 added MCP resources, prompts, owner assignment, and confirmed deletes; S12 redesigned the UI. S9 added the role-aware admin and member screens.
+A client project and task tracker with a Next.js (shadcn/ui, light/dark monochromatic) web app, a FastAPI + PostgreSQL backend, and a remote-ready Streamable HTTP / stdio MCP server. It supports two teams, a four-role hierarchy with QA approval, and per-user personal MCP keys (`ptm_...`). The MCP server exposes ten tools, two read-only resources, and two prompts through the same REST API.
 
 ## 2. Why this approach
-Chosen approach:
-
-- Next.js (TypeScript) frontend, FastAPI backend, PostgreSQL, Alembic migrations.
-- One service layer in the backend holds all rules (overdue, due this week, name lookup). The web app and Claude both go through it, so their answers match.
-- The MCP server is a small Python service (official `mcp` SDK 2.x) that calls the backend REST API. It has no database credentials, so it cannot touch the database directly.
-- Docker Compose serves Streamable HTTP on localhost. Claude Desktop starts the same code over stdio with `docker compose exec`. The MCP server is not deployed.
-- S12 uses a spacious, light, solid-surface dashboard with one cobalt accent, a 4px-based spacing scale, and Inter/JetBrains Mono through Next's built-in font loader. Plain CSS is used without new npm dependencies or UI libraries. Desktop navigation moves to a role-aware sidebar; phone navigation stays compact and role-aware.
-- S12 keeps tables and Kanban scrolling contained, adds explicit overdue text in task tables, and improves focus visibility, reduced-motion handling, and delete-dialog keyboard focus without changing task or membership behavior.
-
-Considered and not picked:
-
-- MCP server importing the service functions: needs database access inside the MCP container and couples it to backend code.
-- `mcp-remote` bridge from Claude Desktop to local HTTP: an extra third-party tool.
-- Public remote MCP server: a stretch goal.
+- **Single backend service layer:** All date rules (`Asia/Kolkata`), visibility, QA redirects, approval checks, and name lookups live in `backend/app/services/`. Both the web app and Claude call the same endpoints so answers always match PostgreSQL.
+- **MCP calls REST, never the DB:** `mcp-server/` holds no database credentials, runs the official `mcp` SDK 2.x (`MCPServer`), and enforces a 10s timeout with no automatic retries on writes.
+- **Mentor-requested changes (S8–S16 + UI redesign):**
+  - S8: roles, member management, safe reseeding, and transactional confirmed deletes.
+  - S9: role-aware admin screens and member My Tasks UI.
+  - S10: Table/Kanban views with drag-and-drop and status dropdown.
+  - S11: `update_task_owner`, confirmed delete tools, `tracker://clients` / `tracker://team` resources, `weekly_client_summary` / `daily_standup` prompts.
+  - S12: light-theme plain-CSS redesign.
+  - S14: `teams` table (`Team Alpha`, `Team Beta`), 4-role hierarchy (`admin > ai_engineer > associate_ai_engineer > ai_intern`), `qa` status and approval rules.
+  - S15: four-status Table/Kanban UI driven by `allowed_statuses`, QA redirect banner, Review queue, team filter, and role/team member controls.
+  - S16: per-user hashed personal MCP keys (`mcp_keys`), JWT-only key management, removal of shared `MCP_API_KEY` / `X-API-Key`, remote-ready Streamable HTTP MCP server on `$PORT` with `/health`, `search_tasks` `owner="me"` / `pending_review`, and **Connect MCP** tab.
+  - PR #21 (`feature/redesign-frontend`): switched frontend from plain CSS to **Tailwind CSS v4 + shadcn/ui** with monochromatic light/dark themes, collapsible sidebar, mobile `Sheet` drawer, `Recharts` grayscale Dashboard, `@dnd-kit/core` Kanban, and `Sonner` toasts. (Note: this replaced the earlier `AGENTS.md` "no Tailwind" constraint with explicit user approval.)
+- **Considered and not picked:**
+  - Importing backend service functions directly into MCP: couples containers and grants DB access to MCP.
+  - Keeping a shared `MCP_API_KEY`: could not isolate users, enforce per-role QA rules, or revoke one user's access.
+  - Caching user data or tokens in the MCP server: risked cross-user data leakage.
 
 Screens:
-
-1. **Login**: email and password.
-2. **Clients**: list of clients and a create-client form.
-3. **Board**: task table or Kanban for one client or all clients; filters All, Overdue, Due this week; create-project and create-task forms. On "All clients", the project form asks which client to use. "All clients" is there so demo step 2 can be compared on one screen.
-4. **My Tasks**: members see only their assigned tasks and can change status; due filters are All, Overdue, and Due this week. They can use either the table or Kanban view.
-5. **Team**: admins list, add, deactivate, and reactivate members. The admin account has no deactivate control.
-
-Every screen has loading, empty and error states and works on a phone.
-S12 retains these screens and states with a shared visual system; admin and member navigation remain separate.
+1. **Login**: email and password, theme toggle.
+2. **Dashboard**: live metrics, grayscale Recharts bar charts, project progress, upcoming/overdue table.
+3. **Clients** (admin): searchable table, create/delete dialogs.
+4. **Projects & Board** (admin): client/team/due filters, search, Table and `@dnd-kit` Kanban views, task detail/edit dialog, create project/task dialogs, projects list.
+5. **My tasks** (non-admin): search, due filters, Table and Kanban views, QA redirect notice.
+6. **Review queue** (admin, AI Engineer, Associate AI Engineer): Approve and Send back actions.
+7. **Team & Admin** (admin): searchable member list, role/team/active controls, add member dialog.
+8. **Connect MCP** (all roles): remote server URL copy, personal key lifecycle, custom connector steps, Windows `mcp-remote` config.
 
 ## 3. Data model
-Implemented.
-
 ```mermaid
 erDiagram
     teams |o--o{ team_members : contains
     clients ||--o{ projects : has
     projects ||--o{ tasks : has
     team_members |o--o{ tasks : owns
+    team_members ||--o{ mcp_keys : owns
     teams {
         int id PK
         text name "unique, case-insensitive"
@@ -60,6 +57,24 @@ erDiagram
         text name "unique per client"
         timestamptz created_at
     }
+    team_members {
+        int id PK
+        int team_id FK "nullable for admin only"
+        text name
+        text email "unique, case-insensitive"
+        text password_hash
+        text role "admin | ai_engineer | associate_ai_engineer | ai_intern"
+        boolean is_active
+    }
+    mcp_keys {
+        int id PK
+        int user_id FK "unique where revoked_at IS NULL"
+        text key_prefix
+        text key_hash "unique, SHA-256"
+        timestamptz created_at
+        timestamptz last_used_at
+        timestamptz revoked_at
+    }
     tasks {
         int id PK
         int project_id FK
@@ -70,83 +85,78 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
-    team_members {
-        int id PK
-        int team_id FK "nullable for admin only"
-        text name
-        text email "unique"
-        text password_hash
-        text role "admin | ai_engineer | associate_ai_engineer | ai_intern"
-        boolean is_active
-    }
 ```
 
-- A task reaches its client through its project, so the client is stored only once.
-- Overdue and due this week are calculated, not stored, so they cannot go stale.
-- Overdue: due date before today and status not done.
-- Due this week: due date in the current Monday to Sunday week and status not done.
-- "Today" is calculated in one place, in the `Asia/Kolkata` timezone.
-
-Seed data: 2 teams (`Team Alpha`, `Team Beta`), 6 demo team members (one `ai_engineer`, one `associate_ai_engineer`, and one `ai_intern` per team), 1 admin (`team_id = null`), 5 clients, 12 projects, 60 tasks. Due dates are relative to the day the seed runs, so some tasks are always overdue. Demo clients, projects, and tasks are inserted only when the database has no clients; subsequent runs preserve edits, deletions, changed roles/teams, and inactive members.
+- Overdue (`due_date < today` and `status != done`, including `qa`) and due this week (Monday–Sunday IST, not done) are calculated at read time in `Asia/Kolkata`.
+- `mcp_keys` uses a partial unique index (`WHERE revoked_at IS NULL`) so each user has at most one active key while retaining revoked history.
+- Seed data: 2 teams, 7 members (1 admin + 6 demo team members), 5 clients, 12 projects, 60 tasks. Demo clients/projects/tasks insert only when no clients exist; subsequent restarts never reset edits, deletions, or deactivated accounts.
 
 ## 4. Where AI is used and how
-- Claude Desktop chooses among ten MCP tools and can render two MCP prompts. The MCP server calls the REST API; backend code applies filters, calculates counts and IST dates, and updates tasks. The backend makes no AI model calls.
-- **Tools:** the original six (`list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`) plus `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`.
-- Owner assignment resolves an active team-member name to the ID expected by the API. `null` unassigns. The response includes old and new IDs and names.
-- All deletes default to `confirm=false`, which returns a preview and never deletes, including for empty records. Descriptions tell Claude to show the preview and wait for a clear yes before calling with `confirm=true`; the SDK marks these tools destructive. Writes are not retried.
-- **Resources:** `tracker://clients` returns clients with projects; `tracker://team` returns members with active state and open/overdue counts, never password hashes. Counts are calculated only from complete task lists; truncated result sets mark the affected counts unavailable.
-- **Prompts:** `weekly_client_summary(client_name)` includes overdue, due-this-week, and done tasks due this week. It does not claim that done tasks were completed this week because completion dates are not stored. `daily_standup` groups overdue and due-this-week tasks by owner, including unassigned. Prompts use API totals and identify truncated lists.
-- **Plain code** does all filtering, counting, date rules, permission checks, name lookup, and input validation.
-- **Checks:** the SDK generates typed input schemas and destructive hints. Unknown names return an error listing valid names. Tools and prompts return small structured results; task totals come from the backend, and truncated lists are identified. Destructive calls require the caller to inspect a preview and explicitly confirm.
+- Claude Desktop chooses among 10 MCP tools and can render 2 prompts; the backend makes **no** AI model calls.
+- Plain code handles all filtering, counting, IST dates, role/team visibility, QA redirects, validation, and name lookups.
+- Tool schemas are typed (`Literal` enums, ISO `date`, destructive hints). Unknown client/owner names return errors listing valid names.
+- All delete tools default to `confirm=false` (preview with child counts, never deletes even if empty); descriptions require showing the preview and getting explicit user confirmation before `confirm=true`.
+- Resources (`tracker://clients`, `tracker://team`) never include `password_hash`, and null out per-member counts when API lists are truncated.
+- Prompts (`weekly_client_summary`, `daily_standup`) state totals from the backend, flag truncation, and never describe due-this-week done tasks as "completed this week" (completion dates are not stored).
 
 ## 5. How I handled messy input
-
-- **Missing fields:** create requests reject blank or over-200-character text with a message naming the field. New team-member passwords must be at least 8 characters. Owner is optional.
-- **Duplicates:** case-insensitive database constraints protect client names, project names per client, and task titles per project; conflicts return HTTP 409, including concurrent creates. Member email is also unique.
-- **Unknown client or owner:** clear error with valid names; nothing is created.
-- **Bad files:** not applicable, as the project has no file upload.
-- **Timeouts:** MCP REST calls wait 10 seconds, then return a readable error. Requests are not retried, including writes.
-- **Rate limits:** the API does not currently enforce per-user or per-key rate limits.
+- **Missing/blank/long fields:** rejected with clear field-level messages (max 200 chars; passwords min 8 chars).
+- **Duplicates:** case-insensitive unique DB constraints return HTTP 409 even on concurrent requests.
+- **Unknown client/owner/project:** clear 4xx message listing valid names (or 404 for unknown `project_id`).
+- **Bad files:** not applicable (no file upload).
+- **Timeouts:** 10s timeout on MCP REST calls, readable `ToolError`, no retries on writes.
+- **Rate limits:** not implemented on the API.
 
 ## 6. Architecture and deployment
-
-- Docker Compose services: `frontend`, `backend`, `db`, and `mcp`. `backend` builds from the repo root using `backend/Dockerfile` so it includes both `backend/migrations/` and root `seed/`, and runs `alembic upgrade head && python -m seed.load_seed` on startup.
-- Vercel: frontend. Railway: backend and PostgreSQL.
-- Live frontend: https://project-tracker-mcp.vercel.app. The sign-in form loaded in the browser during S13. Production login was not attempted because credentials are shared privately; protected data and Railway API/database health were not verified.
-- The local MCP server can point at the local or the Railway backend through `API_BASE_URL`.
-- S5 read tools: `list_projects`, `get_overdue_tasks`, and `search_tasks`. S6 write tools: `create_task`, `update_task_status`, and `update_task_due_date`; they call `POST /tasks` and the two protected task PATCH endpoints. MCP remains local and is not deployed.
-- Auth: email and password give a token (JWT) for the web app; the MCP server sends an API key. `/health` and login are open. S8 checks a user's current role and active status from PostgreSQL for each JWT-authenticated request. The seeded admin uses `admin@e2m.example` and `SEED_ADMIN_PASSWORD`; production refuses a missing/default value or a password matching `SEED_DEMO_PASSWORD`.
-- S8 permissions: admins and the API key have the existing client/project/task permissions; members list only their tasks and can change only their own task status. Only an admin JWT can create, activate, or deactivate accounts; the API key may still list team members. Inactive members cannot log in, their old tokens stop working, and they cannot be newly assigned tasks.
-- S8 deletion endpoints require `confirm=true` to delete a project or client with children. A missing confirmation returns HTTP 409 with child counts and leaves the database unchanged. Confirmed deletes use one database transaction.
-- Added to the common repo structure: `mcp-server/` with its own Dockerfile.
-- The MCP HTTP endpoint is bound to localhost. Claude Desktop launches the same server code over stdio; the Inspector connects over Streamable HTTP.
-- S11's REST API support keeps date-window rules in the service: `GET /tasks?due=calendar_week` includes done tasks as well as open tasks for the weekly summary. `DELETE /tasks/{id}`, `/projects/{id}`, and `/clients/{id}` with `confirm=false` return previews without deleting; confirmed requests delete in one transaction. The web app explicitly confirms its task delete after the S11 API default changed to require confirmation.
-- S13 checked permissions against the local running API as admin JWT, member JWT, MCP API key, anonymous caller, and a member with an already-issued token after deactivation. Temporary task/project/client records were removed and the seeded member was restored.
-- S13 also started a clean local clone with no `.env` and an initially absent, uniquely named PostgreSQL volume. All four Compose services started; seeded admin and member logins worked and the seed returned 5 clients, 12 projects, and 60 tasks. The existing local Compose volume was not removed.
+- **Docker Compose:** `db` (PostgreSQL 17), `backend` (FastAPI, migrations + seed on startup), `mcp` (Streamable HTTP on `127.0.0.1:8001/mcp`), `frontend` (Next.js on `3000`). Verified on a fresh clone (`ptfresh` project, no `.env`, empty volume): migrations `0001`–`0004` and seed `2 teams, 7 team_members, 5 clients, 12 projects, 60 tasks` succeeded.
+- **Hosting:**
+  - **Vercel:** frontend (`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_MCP_URL`). Live URL: https://project-tracker-mcp.vercel.app.
+  - **Railway:** backend + PostgreSQL + planned third service for `mcp-server` (not yet deployed in this repo).
+- **Personal key security:**
+  - Format `ptm_<random>`, generated with `secrets.token_urlsafe`.
+  - Only SHA-256 hash (`key_hash`), short `key_prefix`, `created_at`, and `last_used_at` are stored. Plaintext key is returned once on generation.
+  - `POST /auth/mcp-key` revokes the previous active key and inserts the new one in a single transaction.
+  - Key management (`/auth/mcp-key`) and team-member management (`/team-members` writes) require a web login JWT and reject personal keys with `403`.
+  - Deactivated users and revoked keys immediately return `401` on both REST and MCP.
+  - Production startup refuses default/missing `JWT_SECRET`, `SEED_DEMO_PASSWORD`, and `SEED_ADMIN_PASSWORD`. Shared `MCP_API_KEY` and `X-API-Key` are removed.
+- **Remote MCP server:**
+  - Runs Starlette + `MCPServer.streamable_http_app(stateless_http=True)` on `$PORT` with open `GET /health`.
+  - `BearerAuthMiddleware` validates every non-health HTTP request against `GET /auth/me` with zero caching or shared user state.
+  - `TransportSecuritySettings` protects against DNS rebinding (allows local Docker hosts, `MCP_ALLOWED_HOSTS`, and `RAILWAY_PUBLIC_DOMAIN`).
+  - Tools and prompts read `ctx.headers["authorization"]`. Static resources (`tracker://clients`, `tracker://team`) read a per-request `ContextVar` set and reset in `try/finally` inside `BearerAuthMiddleware` (because `mcp` 2.4.1 forbids `Context` injection on static resources). Verified concurrent isolation with automated tests.
+  - Local stdio mode continues to work via `MCP_PERSONAL_KEY`.
+- **S18 verification:**
+  - Tracked files and Git history scanned for secrets/personal keys (only test fixture `ptm_test_stdio_key` in `mcp-server/test_server.py`).
+  - Live local permission & isolation script passed against `localhost:8000` and `localhost:8001` (all temp keys revoked afterwards).
 
 ## 7. Cost and limits
-Estimate, not measured or a current provider price quote.
+**All figures below are rough estimates, not measured billing or current provider price quotes.**
 
-- The app itself makes no paid AI calls.
-- A planning example for one Claude question is 6,000 input and 400 output tokens. At an illustrative assumed rate of $2 per million input tokens and $10 per million output tokens, that is about $0.016 (roughly $0.02). The token counts and rates are estimates, not measured usage or a verified current price; the actual cost depends on the selected model, context, number of tool calls, and plan. A Claude app plan may count usage against its plan rather than bill this project.
-- The REST task-list limit defaults to 50 and accepts at most 200; long lists are marked truncated, with no page/offset navigation. MCP calls time out after 10 seconds and are not automatically retried. The API has no rate limiting or audit log.
+- **Hosting estimates (monthly):**
+  - Vercel frontend: Hobby tier **~$0/mo** (estimated free tier limits apply).
+  - Railway PostgreSQL: **~$5/mo** (estimated usage-based starter footprint).
+  - Railway Backend service (FastAPI): **~$5/mo** (estimated always-on small container).
+  - **Railway MCP Server (third service, Streamable HTTP):** **~$3–5/mo** (estimated lightweight stateless container; shares Railway Hobby credit if on Hobby plan, otherwise billed incrementally by vCPU/RAM/egress).
+  - Estimated total infra: **~$5–15/mo** depending on Railway plan credits and sleep/egress settings.
+- **AI / Claude usage estimate:**
+  - The app itself makes no paid AI API calls.
+  - Illustrative planning estimate per Claude question: ~6,000 input + ~400 output tokens. At an assumed illustrative rate of $2/1M input and $10/1M output, that is **~$0.016 (~$0.02)** per query. On a Claude Desktop/Team subscription, usage counts against the user's plan instead of project billing.
+- **Limits:**
+  - REST `GET /tasks` defaults to 50 and caps at 200 (truncation flagged; no pagination).
+  - MCP REST timeout is 10s with no retries.
+  - No rate limiting, audit log, or automated frontend unit/E2E tests.
 
 ## 8. What I skipped and what I'd add next
-Skipped: a publicly deployed/remote MCP service, live auto-refresh, embeddings/pgvector, file uploads, and a task-completion timestamp. Team-member changes remain admin-JWT-only and are not MCP tools. Rate limiting, audit logging, and task-list pagination are not implemented.
-
-Mentor-requested roadmap: S8 roles, member management, and backend deletes; S9 admin/My Tasks UI; S10 Kanban; S11 MCP owner/delete tools, resources, and prompts; and S12 visual redesign are merged. S13 performs final verification and documentation only. S11 does not include adding or deactivating team members.
-
-What I'd add next: none beyond the approved roadmap.
+- **Skipped (not required by backend/brief):** Settings screen, notification center, task priority field, MCP tool execution history, live auto-refresh/websockets, file uploads, embeddings/pgvector, task-completion timestamps, member-management MCP tools, rate limiting, audit logging, and task pagination.
+- **What I'd add next:** Deploy the third Railway service for `mcp-server` and set `NEXT_PUBLIC_MCP_URL` in Vercel; run a full live Claude Desktop demo rehearsal covering all 10 tools, resources, prompts, QA approval, and personal key isolation; replace `images/board.png` with a screenshot of the new shadcn/ui UI; add automated Playwright E2E tests and API rate limiting.
 
 ## 9. Demo steps and what happened in each
 
-The previously recorded rehearsal was on 29 December 2026, before the S8-S12 mentor-requested changes. These are the results recorded for that rehearsal; they do not verify the current role UI, all ten tools, resources, prompts, or delete confirmations:
-
+The only previously recorded rehearsal was on **29 December 2026**, *before* S8–S18 (roles, teams, QA, personal MCP keys, and the shadcn/ui redesign):
 1. **Board:** Shown on the live web app.
-2. **Overdue:** Asked Claude, "What's overdue across all clients?" Claude answered 15, matching the board's Overdue total.
-3. **Mark a task done:** Claude marked #21, "Test license upload on Android" (Northwind Logistics), done; the live board showed it after a refresh.
-4. **MCP Inspector:** The local Compose service over Streamable HTTP listed all six tools.
+2. **Overdue:** Asked Claude "What's overdue across all clients?" — answered 15, matching the board's Overdue total.
+3. **Mark a task done:** Claude marked #21 ("Test license upload on Android", Northwind Logistics) done; the board reflected it after refresh.
+4. **MCP Inspector:** Listed the 6 tools present at that time.
+- Extra: "Move the homepage task to Friday" moved #1 from 26 Dec 2026 to 1 Jan 2027.
 
-Extra: Asked Claude, "Move the homepage task to Friday." Claude moved #1 from 26 December 2026 to 1 January 2027.
-
-No full Claude Desktop/Inspector rehearsal of the post-S11 tools, resources, prompts, and role-aware UI was recorded for S13. The local HTTP checks above are API/Compose verification, not a replacement for that demo.
+**No post-S16 / post-S18 live Claude Desktop or MCP Inspector rehearsal has been recorded yet.** Do not treat the 29 December rehearsal as verification of the current 4-role QA workflow, personal MCP keys, 10 tools, 2 resources, 2 prompts, or shadcn/ui frontend.
