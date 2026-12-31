@@ -1,6 +1,6 @@
 # DECISIONS.md: Project #01, Project tracker in Claude
 
-Status: S0-S13 are merged into `main`. S14 (`feature/roles-teams`) is pushed (unmerged) and S15 (`feature/teams-ui`) builds the QA and team UI on top of it, to be merged together.
+Status: S0-S15 are merged into `main`. S16 (`feature/personal-mcp`) replaces the shared `MCP_API_KEY` with per-user personal MCP keys, adds a remote-ready Streamable HTTP MCP server with `/health` and per-request Bearer auth, and adds the **Connect MCP** tab for all roles.
 
 ## 1. What I built (2-3 lines)
 The web app tracks client projects and tasks, with separate admin and member access. A local MCP server exposes ten tools, two read-only resources, and two prompts through the same REST API.

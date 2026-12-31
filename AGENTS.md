@@ -25,7 +25,7 @@ Role hierarchy: admin > ai_engineer > associate_ai_engineer > ai_intern.
 Overdue: due before today and not done (including qa). Due this week: Monday to Sunday and not done. "Today" is Asia/Kolkata, calculated only in the service layer.
 
 ## Auth
-POST /auth/login gives a JWT. Protected routes use the existing require_auth dependency: JWT, or X-API-Key equal to MCP_API_KEY. /health and login are open. Production refuses default secrets.
+POST /auth/login gives a JWT. Protected routes use the existing require_auth dependency: Bearer JWT or Bearer personal MCP key (`ptm_...`). Key management (`/auth/mcp-key`) and member management require a web login JWT. `/health` and login are open. Production refuses default secrets (`JWT_SECRET`, `SEED_DEMO_PASSWORD`, `SEED_ADMIN_PASSWORD`). The shared `MCP_API_KEY` is removed.
 
 ## Deployment and tests
 Vercel: frontend (NEXT_PUBLIC_API_URL). Railway: backend and Postgres, root directory empty, RAILWAY_DOCKERFILE_PATH=backend/Dockerfile, FRONTEND_ORIGIN, JWT_SECRET, MCP_API_KEY, SEED_DEMO_PASSWORD, SEED_ADMIN_PASSWORD. Merging to main deploys. Migrations and seed run on startup and must never reset changed data.
@@ -44,8 +44,9 @@ Done and merged: S10 (`feature/kanban`) admin and member Kanban views with statu
 Done and merged: S11 (`feature/mcp-extensions`) MCP owner updates, confirmed deletes, read-only resources, and summary prompts.
 Done and merged: S12 (`feature/ui-redesign`) responsive visual and usability redesign of the existing frontend.
 Done and merged: S13 (`feature/final-release`) final verification and release documentation.
-Done and pushed (unmerged): S14 (`feature/roles-teams`) teams, 4-role hierarchy, and QA backend.
-Current slice: S15 (`feature/teams-ui`) — QA and team UI built on `feature/roles-teams` (merge together with S14).
+Done and merged: S14 (`feature/roles-teams`) teams, 4-role hierarchy, and QA backend.
+Done and merged: S15 (`feature/teams-ui`) QA and team UI.
+Current slice: S16 (`feature/personal-mcp`) — personal MCP keys, remote-ready Streamable HTTP MCP server, and Connect MCP tab.
 
 ## Mentor-requested roadmap
 These are the approved next slices; build only the current slice and stop for review:
@@ -56,8 +57,9 @@ These are the approved next slices; build only the current slice and stop for re
 - S11 `feature/mcp-extensions` (merged): retain the six existing MCP tools and add `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`; add resources `tracker://clients` and `tracker://team`; add prompts `weekly_client_summary` and `daily_standup`. MCP reads and writes only through the REST API, never the database. Deletes preview with `confirm=false`; descriptions require showing the preview and waiting for a clear yes before `confirm=true`. Do not add member-management tools.
 - S12 `feature/ui-redesign` (merged): visual and usability redesign of login, role-aware navigation, Clients, Board table/Kanban, My Tasks, Team, forms, confirmations, and state displays. Plain CSS; no API, database, MCP, or dependency changes.
 - S13 `feature/final-release` (merged): release verification and documentation only. Check role permissions against the local API, verify a fresh clone with `docker compose up` and no `.env` using a separate Compose project/volume, audit README and DECISIONS.md against the brief and common context, and inspect tracked files and Git history for secrets. Do not modify or delete the existing local Compose volume.
-- S14 `feature/roles-teams` (pushed, unmerged): teams (`Team Alpha`, `Team Beta`), roles (`admin > ai_engineer > associate_ai_engineer > ai_intern`), `qa` task status, visibility and approval rules in `tracker_service.py`, `allowed_statuses` on task responses, `pending_review` and `team` filters, `GET /teams`, member role/team updates (admin JWT only), MCP `qa`/role types, migration `0003_teams_roles_qa` preserving existing data, and tests. No frontend changes.
-- S15 `feature/teams-ui` (current, merged together with S14): four status columns including QA in Table and Kanban driven by `allowed_statuses`, QA redirect message, Review queue with Approve/Send back, owner-labelled junior tasks in My tasks, admin team filter, and member role/team controls with readable role names.
+- S14 `feature/roles-teams` (merged): teams, roles, QA status, visibility/approval rules, migration `0003_teams_roles_qa`, tests.
+- S15 `feature/teams-ui` (merged): four status columns including QA in Table and Kanban driven by `allowed_statuses`, QA redirect notice, Review queue, team filter, and member role/team controls.
+- S16 `feature/personal-mcp` (current): per-user hashed personal MCP keys (`mcp_keys`), JWT-only key management endpoints, removal of shared `MCP_API_KEY` / `X-API-Key`, remote-ready Streamable HTTP MCP server on `$PORT` with `/health` and per-request Bearer auth, `search_tasks` `owner="me"` / `pending_review`, and Connect MCP tab for all roles.
 - S16 (planned): deploy the MCP server with a personal key per user and a Connect MCP tab.
 - S17 (planned): redesign following `DESIGN.md`.
 - S18 (planned): release.
