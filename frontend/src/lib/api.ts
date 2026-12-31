@@ -1,6 +1,9 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
+export const MCP_SERVER_URL =
+  process.env.NEXT_PUBLIC_MCP_URL?.replace(/\/$/, "") || "http://localhost:8001/mcp";
+
 const TOKEN_STORAGE_KEY = "pt_access_token";
 export const UNAUTHORIZED_EVENT = "project-tracker:unauthorized";
 
@@ -19,6 +22,20 @@ export interface CurrentUser {
   role: UserRole;
   team_id: number | null;
   team: string | null;
+}
+
+export interface McpKeyStatus {
+  has_key: boolean;
+  key_prefix: string | null;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface McpKeyIssued {
+  key: string;
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface TeamItem {
@@ -218,6 +235,22 @@ export async function login(email: string, password: string): Promise<LoginRespo
 
 export async function fetchCurrentUser(): Promise<CurrentUser> {
   return authFetch<CurrentUser>("/auth/me", "Failed to verify your account");
+}
+
+export async function fetchMcpKeyStatus(): Promise<McpKeyStatus> {
+  return authFetch<McpKeyStatus>("/auth/mcp-key", "Failed to load MCP key status");
+}
+
+export async function generateMcpKey(): Promise<McpKeyIssued> {
+  return authFetch<McpKeyIssued>("/auth/mcp-key", "Failed to generate MCP key", {
+    method: "POST",
+  });
+}
+
+export async function revokeMcpKey(): Promise<{ revoked: boolean }> {
+  return authFetch<{ revoked: boolean }>("/auth/mcp-key", "Failed to revoke MCP key", {
+    method: "DELETE",
+  });
 }
 
 export async function fetchClients(): Promise<ClientItem[]> {
