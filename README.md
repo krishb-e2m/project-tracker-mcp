@@ -1,53 +1,91 @@
 # Project Tracker in Claude
 
-A client project and task tracker built for account managers, with a Next.js web app, a FastAPI REST API backed by PostgreSQL, and an MCP server so Claude Desktop can query and update tasks through the same business rules.
+A client project and task tracker built for software teams and account managers, with a Next.js + shadcn/ui web app, a FastAPI REST API backed by PostgreSQL, and a Streamable HTTP / stdio MCP server so Claude Desktop can query and update tasks through the same backend business rules.
 
 ## Status
 
-- **Current slice:** S16 (`feature/personal-mcp`) — per-user personal MCP keys (hashed, shown once, JWT-only management), removal of the shared `MCP_API_KEY`, remote-ready Streamable HTTP MCP server with per-request Bearer auth and `/health`, `search_tasks` `owner="me"` / `pending_review`, and the **Connect MCP** tab for all roles.
+- **Current slice:** S18 (`feature/s18-release`) — final release audit, fresh-clone check, permissions check, documentation alignment, and CI verification.
+- **Merged on `main`:** S0–S16 plus PR #21 (`feature/redesign-frontend`, monochromatic shadcn/ui + Tailwind CSS v4 + light/dark themes).
 
 ## Screenshot
 
 ![Project tracker board showing tasks across all clients](images/board.png)
 
-`images/board.png` shows the current admin Kanban UI, visually checked against the S12 frontend.
+> **Note:** `images/board.png` is from the earlier S12 UI and should be replaced after visually reviewing the redesigned frontend. Suggested screenshots to take:
+> 1. **Admin Projects & Board** (Kanban view, light theme) at `1280px` width — replace `images/board.png`.
+> 2. **Optional:** Admin **Dashboard** (dark theme) and **Connect MCP** tab, plus a `360px` phone view of **My tasks**.
 
 ## Features
 
-- Admins manage clients, projects, tasks, owners, due dates, statuses, and team access.
-- Members see only their assigned tasks and can change only their own task status.
-- The Board and My Tasks pages have table and Kanban views, with client/due filters and visible overdue labels.
-- Claude Desktop connects to the MCP server, which uses the same REST API as the web app. It provides ten tools, two read-only resources, and two prompts.
+- **Dashboard (all roles):** Live counts, grayscale Recharts bar charts (tasks by status and by client), project progress bars, and upcoming/overdue table derived from existing API endpoints.
+- **Clients & Projects (admin):** Create, search, and confirmed-delete clients and projects (child counts shown before permanent deletion).
+- **Board & My Tasks (all roles):** Table and `@dnd-kit` Kanban views across four statuses (`To do`, `In progress`, `QA`, `Done`), due filters (`All`, `Overdue`, `This week`), search, overdue labels, and task detail dialogs.
+- **Review queue (admin, AI Engineer, Associate AI Engineer):** Lists QA tasks awaiting approval with **Approve** (`done`) and **Send back** (`in_progress`) actions.
+- **Team & Admin (admin):** Search members, add accounts, change role or team, deactivate/reactivate accounts (JWT login only).
+- **Connect MCP (all roles):** Generate, copy once, regenerate, and revoke a personal MCP key (`ptm_...`), plus setup instructions for Claude custom connectors and Windows `mcp-remote`.
+- **Themes:** Light (default) and Dark monochromatic themes (`next-themes`, persisted, zero-flash).
+- **MCP Server:** Ten typed tools, two read-only resources, and two prompts calling the REST API with per-request Bearer auth (never direct database access).
 
-## Live URL & Demo Login
+## Live URLs & Demo Logins
 
-- **Live URL:** [https://project-tracker-mcp.vercel.app](https://project-tracker-mcp.vercel.app) (Vercel frontend; the sign-in form loaded during S13 checks, but production login was not tested).
-- **Production admin:** `admin@e2m.example`
-- **Production member:** `aarav@e2m.example`
-- The project owner shares production passwords privately. They are never stored in Git or this README. For local development, use the `SEED_ADMIN_PASSWORD` and `SEED_DEMO_PASSWORD` values from your local environment. Production refuses missing/default seed passwords and refuses an admin password equal to the demo password.
+- **Web app (Vercel):** https://project-tracker-mcp.vercel.app
+- **Remote MCP server (Railway):** *Not yet deployed / verified in this repo.* Once deployed, set `NEXT_PUBLIC_MCP_URL` in Vercel to `https://<your-railway-mcp-host>/mcp`.
+- **Production passwords:** Shared privately by the project owner. Never stored in Git or this README.
+- **Local defaults (no `.env` required):** `SEED_ADMIN_PASSWORD=admin-password-local`, `SEED_DEMO_PASSWORD=demo-password-local`. Production startup refuses missing or default `JWT_SECRET`, `SEED_DEMO_PASSWORD`, and `SEED_ADMIN_PASSWORD` (and refuses admin password equal to demo password).
+
+| Role | Team | Email |
+|---|---|---|
+| Admin | None (`team_id = null`) | `admin@e2m.example` |
+| AI Engineer | Team Alpha | `aarav@e2m.example` |
+| Associate AI Engineer | Team Alpha | `priya@e2m.example` |
+| AI Intern | Team Alpha | `rohan@e2m.example` |
+| AI Engineer | Team Beta | `sneha@e2m.example` |
+| Associate AI Engineer | Team Beta | `vikram@e2m.example` |
+| AI Intern | Team Beta | `meera@e2m.example` |
+
+## Roles, Teams, and QA Rules
+
+- **Teams:** `Team Alpha` and `Team Beta`. Every non-admin user belongs to exactly one team; admins have no team.
+- **Hierarchy:** `admin > ai_engineer > associate_ai_engineer > ai_intern`.
+- **Statuses:** `todo`, `in_progress`, `qa`, `done`. Past-due `qa` tasks count as **overdue**.
+- **Visibility:**
+  - **Admin:** All tasks, optional `team` filter, unassigned tasks.
+  - **AI Engineer:** Own tasks plus associates' and interns' tasks in the same team.
+  - **Associate AI Engineer:** Own tasks plus interns' tasks in the same team.
+  - **AI Intern:** Own tasks only.
+- **Status & QA approval:**
+  - Interns and associates move their own tasks between `todo`, `in_progress`, and `qa`. Selecting `done` redirects the task to `qa` and returns a notice message; they cannot reopen `done`.
+  - AI Engineers may set any status on their own tasks.
+  - A higher role in the same team may move a junior's `qa` task to `done` (**Approve**) or back to `in_progress` (**Send back**). No other changes to juniors' tasks.
+  - Unassigned tasks are admin-only. Reassigning a `qa` task resets it to `in_progress`.
+  - Every `GET /tasks` item includes `allowed_statuses` computed by the backend service layer; the UI never duplicates permission logic.
+- **Account & key management:** Only a logged-in admin **JWT** can create or update team members. Only a logged-in user **JWT** can view, generate, regenerate, or revoke their personal MCP key. Personal keys cannot manage keys or team members.
+- **Inactive accounts:** Deactivation immediately invalidates existing JWTs and personal MCP keys and blocks new task assignments.
 
 ## Run with Docker
 
-From the repository root, no `.env` file is required for local development. On a fresh clone, `docker compose up` builds and starts the frontend, backend, PostgreSQL, and MCP services with local-only defaults. The backend runs Alembic migrations and loads sample data automatically on startup. Demo clients, projects, and tasks are seeded only when there are no clients; later restarts do not restore deleted demo rows, and reseeding does not reactivate deactivated members.
+From the repository root, no `.env` file is required for local development. `docker compose up` starts PostgreSQL 17, FastAPI backend, Streamable HTTP MCP server, and Next.js frontend with local-only defaults. Alembic migrations (`0001`–`0004`) and idempotent seeding run automatically on backend startup.
 
 ```bash
-docker compose up
+docker compose up -d --build
 ```
 
-Then open:
 - Frontend: http://localhost:3000
 - Backend `/health`: http://localhost:8000/health
+- MCP `/health`: http://localhost:8001/health
+- MCP Streamable HTTP endpoint: http://localhost:8001/mcp (bound to `127.0.0.1`)
 
-Use `Ctrl+C` to stop the foreground stack. `docker compose down` stops and removes its containers and network but keeps the PostgreSQL volume; do not add `-v` unless you intend to delete local data. To customize local values, copy `.env.example` to `.env` and edit it.
+Stop containers without removing local data using `docker compose down`. Do **not** pass `-v` unless you want to wipe the PostgreSQL volume. Reseeding never restores deleted demo records or reactivates deactivated members.
 
-## Deployment Notes (Railway)
+## Deployment Notes (Vercel + Railway)
 
-- Because `seed/` lives at the repository root alongside `backend/`, set the Railway backend service **Root Directory** to `/` (repo root) and **Dockerfile Path** to `backend/Dockerfile`.
-- `backend/Dockerfile` copies both `backend/` and `seed/` and runs `alembic upgrade head && python -m seed.load_seed` before starting Uvicorn on `$PORT`.
+- **Frontend (Vercel):** Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_MCP_URL` (build-time).
+- **Backend (Railway):** Root Directory `/` (repo root), `RAILWAY_DOCKERFILE_PATH=backend/Dockerfile`, plus `DATABASE_URL`, `FRONTEND_ORIGIN`, `JWT_SECRET`, `SEED_DEMO_PASSWORD`, `SEED_ADMIN_PASSWORD`. Runs `alembic upgrade head && python -m seed.load_seed` before Uvicorn on `$PORT`.
+- **MCP Server (Railway, third service):** `mcp-server/Dockerfile`, `API_BASE_URL` pointing to the Railway backend, `MCP_ALLOWED_HOSTS` (if using a custom domain; `RAILWAY_PUBLIC_DOMAIN` is added automatically). Listens on `$PORT` and serves `GET /health` and `POST /mcp`.
 
 ## Environment Variables
 
-Names only (see `.env.example` for local defaults):
+Names only (see `.env.example` for local defaults). The old shared `MCP_API_KEY` has been removed.
 
 - `POSTGRES_USER`
 - `POSTGRES_PASSWORD`
@@ -61,70 +99,47 @@ Names only (see `.env.example` for local defaults):
 - `JWT_EXPIRE_MINUTES`
 - `API_BASE_URL`
 - `MCP_ALLOWED_HOSTS`
-- `MCP_PERSONAL_KEY` (optional, local stdio mode only)
+- `MCP_PERSONAL_KEY` *(optional, local stdio mode only)*
 - `NEXT_PUBLIC_API_URL`
 - `NEXT_PUBLIC_MCP_URL`
 
-## MCP Tools (local)
+## Connect MCP & Personal Keys
 
-Docker Compose runs the MCP server over Streamable HTTP at `http://localhost:8001/mcp`, bound to localhost. It calls the backend using `API_BASE_URL` and `MCP_API_KEY`; it never accesses the database directly.
+Every user generates one active personal MCP key (`ptm_...`) in the **Connect MCP** tab. Only its SHA-256 hash, short prefix, `created_at`, and `last_used_at` are stored; the plaintext key is shown once. Regenerating immediately revokes the previous key.
 
-The six existing tools remain: `list_projects`, `get_overdue_tasks`, `search_tasks`, `create_task`, `update_task_status`, and `update_task_due_date`. S11 adds `update_task_owner`, `delete_task`, `delete_project`, and `delete_client`. Owner updates resolve active member names using the team API and can use `null` to unassign.
-Team-member creation and activation remain admin-login-only; no MCP member-management tools are exposed.
+Every HTTP request to `/mcp` requires `Authorization: Bearer <personal-key>`, validated against `GET /auth/me` with no caching or shared user state. Missing, invalid, revoked, or inactive-user keys return `401`.
 
-Every delete tool defaults to `confirm=false`; this returns a preview and never deletes, even when the target has no children. Delete descriptions require showing the preview and waiting for a clear yes before calling again with `confirm=true`. The SDK marks delete tools as destructive. Delete calls and other writes are not automatically retried.
+### Option 1: Claude custom connector (recommended)
+1. Open Claude Desktop → **Settings** → **Connectors** → **Add custom connector**.
+2. Paste your MCP server URL (`http://localhost:8001/mcp` locally or `https://<your-railway-mcp-host>/mcp` when deployed).
+3. Add request header **Authorization** with value `Bearer YOUR_PERSONAL_KEY`.
+4. Save and restart Claude Desktop if prompted.
 
-The read-only JSON resources are `tracker://clients` (clients and their projects) and `tracker://team` (members, active state, open-task and overdue counts). Resource counts use complete API task lists; when lists are truncated, affected counts are null and the resource flags truncation. Password data is never included.
-
-The `weekly_client_summary(client_name)` prompt includes overdue tasks, open tasks due this week, and done tasks whose due date is this week. It never describes those done tasks as completed this week because completion dates are not stored. `daily_standup` groups overdue and due-this-week tasks by owner, including unassigned tasks. Prompts use backend totals and explicitly flag truncated task lists. The backend's `calendar_week` task filter includes done tasks for the weekly prompt; the backend remains the source of date rules.
-
-## Roles and team access (S8)
-
-S8 is a mentor-requested backend change; it does not add or change frontend or MCP behavior. Admins and the MCP API key can use the client, project, and task endpoints. Members can list only their own tasks (including correctly scoped counts) and change only those tasks' statuses. Role and active status are read from PostgreSQL on every JWT-authenticated request, so deactivation invalidates existing tokens. The API key can list team members but only an admin JWT can create, activate, or deactivate a member.
-
-Admins and the API key can assign or unassign tasks and delete tasks, projects, and clients. Deleting a project or client with child records requires `confirm=true`; otherwise the API returns HTTP 409 with the counts and deletes nothing. Assignments to inactive members are rejected. `/auth/me` returns the signed-in user's id, name, email, and current role.
-
-## Role-based UI (S9)
-
-After login and on refresh, the app reads `/auth/me` and shows the appropriate screens. Members get only their own tasks, with All, Overdue, and Due this week filters and a status selector. Admins get the Clients and Board screens, task status/due-date/owner controls, confirmed task/project/client deletion, and a Team page for adding, deactivating, and reactivating members. The seeded admin is never offered a deactivation action. A 401 returns the user to sign-in; permission errors are shown in the page.
-
-## Kanban view (S10)
-
-The admin Board and member My Tasks page offer Table and Kanban views; Table is the default. Kanban has To do, In progress, and Done columns with counts for the displayed tasks. Cards show title, client, project, owner, and due date. Overdue status is determined using the API's `today` value and marked with a visible Overdue label. Drag cards between columns to update status, or use the card's status dropdown for keyboard and phone use. Both views share the existing filters. Overdue and Due this week exclude completed tasks, and the Kanban view explains why the Done column is empty in those filters. Members continue to see and update only their own tasks. No database changes are needed.
-
-## UI redesign (S12)
-
-The frontend uses a spacious light theme with solid surfaces, role-aware desktop navigation, and compact phone navigation. Existing login, Clients, Board, My Tasks, Team, forms, task actions, and delete confirmations retain their behavior and permissions. Task tables and Kanban scroll within their own containers on narrow screens, so the page itself does not scroll sideways.
-
-The redesign uses plain CSS and Next's built-in font loader for Inter and JetBrains Mono; it adds no UI library or npm dependency. Focus indicators, labeled controls, text labels for statuses and overdue tasks, reduced-motion support, and clear loading, empty, and error states are part of the shared design.
-
-### Claude Desktop on Windows
-
-Start the services with `docker compose up -d --build`, then add this entry to `%APPDATA%\Claude\claude_desktop_config.json`. Replace the project path if the repository is elsewhere:
+### Option 2: Windows fallback (`mcp-remote`)
+Add to `%APPDATA%\Claude\claude_desktop_config.json` (keep no space around the colon in `Authorization:${AUTH_HEADER}`):
 
 ```json
 {
   "mcpServers": {
     "project-tracker": {
-      "command": "docker",
+      "command": "npx.cmd",
       "args": [
-        "compose",
-        "--project-directory",
-        "C:\\path\\to\\project-tracker",
-        "exec",
-        "-T",
-        "mcp",
-        "python",
-        "server.py"
-      ]
+        "-y",
+        "mcp-remote",
+        "http://localhost:8001/mcp",
+        "--header",
+        "Authorization:${AUTH_HEADER}"
+      ],
+      "env": {
+        "AUTH_HEADER": "Bearer YOUR_PERSONAL_KEY"
+      }
     }
   }
 }
 ```
 
-Fully quit and reopen Claude Desktop after saving the configuration.
-
-To use the local MCP server with the Railway backend instead of the local API, start the Compose services with `docker compose up -d --build mcp`. Replace the two placeholders below with the Railway backend URL and API key from the project owner. Keep the production key in the local Claude Desktop config only; do not commit it or put it in this README.
+### Option 3: Local stdio mode
+Pass your personal key via `MCP_PERSONAL_KEY` (never print to stdout in stdio mode):
 
 ```json
 {
@@ -138,9 +153,7 @@ To use the local MCP server with the Railway backend instead of the local API, s
         "exec",
         "-T",
         "-e",
-        "API_BASE_URL=https://<your-railway-backend-host>",
-        "-e",
-        "MCP_API_KEY=<your-mcp-api-key>",
+        "MCP_PERSONAL_KEY=YOUR_PERSONAL_KEY",
         "mcp",
         "python",
         "server.py"
@@ -149,52 +162,41 @@ To use the local MCP server with the Railway backend instead of the local API, s
   }
 }
 ```
-
-The `exec -e` values override the MCP container's local defaults for this Claude Desktop process. Fully quit and reopen Claude Desktop after saving the configuration.
 
 ### MCP Inspector
+```powershell
+$env:MCP_INSPECTOR_SECRET_STORE = "memory"
+npx.cmd -y @modelcontextprotocol/inspector --server-url http://localhost:8001/mcp --transport http
+```
+Add header `Authorization: Bearer YOUR_PERSONAL_KEY`, then inspect **Tools** (10), **Resources** (2), and **Prompts** (2).
 
-1. Start the services: `docker compose up -d --build`.
-2. In PowerShell, run:
+## MCP Tools, Resources, and Prompts
 
-   ```powershell
-   $env:MCP_INSPECTOR_SECRET_STORE = "memory"
-   npx.cmd -y @modelcontextprotocol/inspector --server-url http://localhost:8001/mcp --transport http
-   ```
+All calls go through the REST API (`API_BASE_URL`, 10s timeout, no automatic retry on writes).
 
-3. In the Inspector, connect to the server.
-4. Use **Tools** to inspect all ten tools. Try a delete with `confirm=false` first; it must return a preview without deleting. The preview includes child counts for project/client deletes.
-5. Use **Resources** to read `tracker://clients` and `tracker://team`.
-6. Use **Prompts** to render `weekly_client_summary` with a client name and `daily_standup` without arguments.
+### Tools (10)
+| Tool | Purpose |
+|---|---|
+| `list_projects` | List projects with ids and clients (`GET /projects`) |
+| `get_overdue_tasks` | Overdue tasks for one client or all clients (`GET /tasks?due=overdue`) |
+| `search_tasks` | Search by words, client, `owner_name` (`"me"` supported), `status` (`todo`, `in_progress`, `qa`, `done`), `due` (`overdue`, `this_week`), or `pending_review=true` |
+| `create_task` | Create a task in a project (`POST /tasks`, admin key only) |
+| `update_task_status` | Update status; returns QA redirect notice when applicable (`PATCH /tasks/{id}/status`) |
+| `update_task_due_date` | Move a task due date (`PATCH /tasks/{id}/due-date`, admin key only) |
+| `update_task_owner` | Assign or unassign active team member (`PATCH /tasks/{id}/owner`, admin key only) |
+| `delete_task` | Preview (`confirm=false`, default) then delete (`confirm=true`) |
+| `delete_project` | Preview with task count (`confirm=false`) then delete (`confirm=true`) |
+| `delete_client` | Preview with project/task counts (`confirm=false`) then delete (`confirm=true`) |
 
-In Claude Desktop, restart the app after adding the server config above. Use the server's resource picker to read `tracker://clients` or `tracker://team`, and the prompt picker to render `weekly_client_summary` or `daily_standup`. To exercise a delete, ask Claude to preview it first; inspect the target and child counts, then give a clear yes before it is allowed to call the tool with `confirm=true`.
+Delete tools are annotated destructive and default to `confirm=false`, which never deletes even for empty records. No team-member or key-management tools are exposed.
 
-## Personal MCP keys & remote MCP (S16)
+### Resources (2, read-only JSON)
+- `tracker://clients` — clients and their projects (no task data).
+- `tracker://team` — team members with role, active state, and open/overdue counts (never password hashes; marks truncated lists and sets incomplete counts to `null`).
 
-- Every user can generate, copy, regenerate, and revoke one active personal MCP key (`ptm_...`) in the **Connect MCP** tab (JWT login only; a key cannot manage keys or team members).
-- Only the SHA-256 hash, short prefix, `created_at`, and `last_used_at` are stored. The plaintext key is shown once.
-- The shared `MCP_API_KEY` and `X-API-Key` header have been removed. Every MCP HTTP request requires `Authorization: Bearer <personal-key>`, validated against `GET /auth/me` with no caching or shared state between users.
-- The MCP server exposes `GET /health` for Railway, listens on `$PORT`, and restricts `Host` headers using `TransportSecuritySettings` (local Docker hosts + `MCP_ALLOWED_HOSTS` / `RAILWAY_PUBLIC_DOMAIN`).
-- `search_tasks` supports `owner_name="me"` and `pending_review=true`.
-- Local stdio mode continues to work when `MCP_PERSONAL_KEY` is provided in the environment.
-
-## QA and team UI (S15)
-
-- Table and Kanban both include four statuses: `To do`, `In progress`, `QA`, and `Done`. Status dropdown options and Kanban drag/drop targets come directly from each task's `allowed_statuses` returned by the API; the frontend does not duplicate role/status rules.
-- When the API redirects a `Done` selection to `QA`, the UI displays the returned message.
-- Admins, AI Engineers, and Associate AI Engineers have a **Review queue** (`GET /tasks?pending_review=true`) with **Approve** (`done`) and **Send back** (`in_progress`) actions.
-- Non-admin users see **My tasks** (with the `Owner` column/label so AI Engineers and Associates can tell their own tasks from their juniors').
-- Admins can filter the Board and Review queue by team, and set role and team when adding or editing members on the **Team** page. Readable role names (`Admin`, `AI Engineer`, `Associate AI Engineer`, `AI Intern`) replace the old `member` role throughout.
-
-## Teams, roles, and QA workflow (S14)
-
-- Two teams (`Team Alpha` and `Team Beta`), each seeded with one `ai_engineer`, one `associate_ai_engineer`, and one `ai_intern`. Admins have no team (`team_id = null`); all other roles must belong to a team.
-- Hierarchy: `admin > ai_engineer > associate_ai_engineer > ai_intern`.
-- Task statuses: `todo`, `in_progress`, `qa`, `done`. Past-due `qa` tasks count as overdue.
-- Visibility: `admin` (and shared `MCP_API_KEY`) sees all tasks and can filter by `team`. `ai_engineer` sees own plus associates' and interns' in the same team. `associate_ai_engineer` sees own plus interns' in the same team. `ai_intern` sees only own. Unassigned tasks are admin-only.
-- Status updates: interns and associates can move their own tasks between `todo`, `in_progress`, and `qa`; choosing `done` redirects to `qa` with a message, and they cannot reopen `done`. AI engineers can set any status on their own tasks. A higher role in the same team can move a junior's `qa` task to `done` or back to `in_progress` only.
-- Reassigning a `qa` task resets it to `in_progress`. `GET /tasks` includes `allowed_statuses` per task and supports `pending_review=true` and `team=<name>`.
-- Only a logged-in admin JWT may create or update team members (role, team, active state). `GET /teams` lists teams for admin and MCP API key.
+### Prompts (2)
+- `weekly_client_summary(client_name)` — overdue tasks, open tasks due this week, and done tasks whose due date falls in this calendar week (explicitly notes completion dates are not stored).
+- `daily_standup` — overdue and due-this-week tasks grouped by owner, including unassigned.
 
 ## Database Schema
 
@@ -204,6 +206,7 @@ erDiagram
     clients ||--o{ projects : has
     projects ||--o{ tasks : has
     team_members |o--o{ tasks : owns
+    team_members ||--o{ mcp_keys : owns
     teams {
         int id PK
         text name "unique, case-insensitive"
@@ -250,33 +253,27 @@ erDiagram
     }
 ```
 
-The approved roadmap is mentor-requested: S8 roles/member management/deletes, S9 admin panel/My Tasks UI, S10 Kanban, S11 MCP extensions, and S12 UI redesign are merged. S13 (`feature/final-release`) is final verification and documentation only.
-
 ## Run Tests, Lint, and Build
 
-Start the local stack first; it creates the separate `project_tracker_test` database for backend tests. Never point tests at Railway or another remote database.
+Backend tests inside Docker use a separate local `project_tracker_test` database and refuse non-local databases.
 
 ```powershell
-docker compose up -d --build
+# Backend
 docker compose exec -T backend ruff check .
 docker compose exec -T backend pytest
-```
 
-### Frontend
-
-```powershell
+# Frontend
 Push-Location frontend
 npm.cmd run lint
 npm.cmd run build
 Pop-Location
-```
 
-### MCP server
-
-```powershell
+# MCP server
 Push-Location mcp-server
 python -m pip install -r requirements-dev.txt
 python -m ruff check --select E,F,I --line-length 100 .
 python -m pytest
 Pop-Location
 ```
+
+Frontend currently has lint, TypeScript type-checking (during `next build`), and production build checks; no separate unit/E2E test suite is configured.
