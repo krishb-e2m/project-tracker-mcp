@@ -1,22 +1,33 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Client, Project, Task, TeamMember
+from app.models import Client, Project, Task, Team, TeamMember
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_NAME_LENGTH = 200
+VALID_STATUSES = ("todo", "in_progress", "qa", "done")
+ROLE_RANK = {
+    "ai_intern": 1,
+    "associate_ai_engineer": 2,
+    "ai_engineer": 3,
+    "admin": 4,
+}
+JUNIOR_ROLES_BY_ROLE: dict[str, tuple[str, ...]] = {
+    "ai_engineer": ("associate_ai_engineer", "ai_intern"),
+    "associate_ai_engineer": ("ai_intern",),
+}
 
 
 class UnknownEntityError(ValueError):
-    """Raised when a client or owner name does not match any record."""
+    """Raised when a client, owner, or team name does not match any record."""
 
 
 class InvalidInputError(ValueError):
-    """Raised when a create request contains an invalid field value."""
+    """Raised when a create or update request contains an invalid field value."""
 
 
 class UnknownProjectError(LookupError):
@@ -32,7 +43,7 @@ class UnknownClientError(LookupError):
 
 
 class ForbiddenTaskError(PermissionError):
-    """Raised when a member attempts to update a task owned by someone else."""
+    """Raised when a user lacks permission to update a task."""
 
 
 class DuplicateEntityError(ValueError):
@@ -62,6 +73,42 @@ def _commit_creation(db: Session, constraint: str, message: str) -> None:
         if getattr(diagnostic, "constraint_name", None) == constraint:
             raise DuplicateEntityError(message) from exc
         raise
+
+
+def get_allowed_statuses(
+    task: Task,
+    *,
+    actor_role: str = "admin",
+    actor_member_id: int | None = None,
+    actor_team_id: int | None = None,
+) -> list[str]:
+    """Return the task statuses the given user is allowed to choose for this task."""
+    if actor_role == "admin":
+        return list(VALID_STATUSES)
+
+    if task.owner_id is None:
+        return []
+
+    if task.owner_id == actor_member_id:
+        if actor_role == "ai_engineer":
+            return list(VALID_STATUSES)
+        if actor_role in {"associate_ai_engineer", "ai_intern"}:
+            if task.status == "done":
+                return []
+            return ["todo", "in_progress", "qa"]
+        return []
+
+    owner = task.owner
+    if (
+        owner is not None
+        and actor_team_id is not None
+        and owner.team_id == actor_team_id
+        and ROLE_RANK.get(actor_role, 0) > ROLE_RANK.get(owner.role, 0)
+        and task.status == "qa"
+    ):
+        return ["in_progress", "done"]
+
+    return []
 
 
 def create_client(db: Session, name: str) -> Client:
@@ -97,8 +144,8 @@ def create_task(
     status: str = "todo",
 ) -> Task:
     """Create a task, resolving its project and optional owner by name."""
-    if status not in {"todo", "in_progress", "done"}:
-        raise InvalidInputError("status must be todo, in_progress, or done")
+    if status not in VALID_STATUSES:
+        raise InvalidInputError("status must be todo, in_progress, qa, or done")
 
     project = db.scalar(
         select(Project).where(Project.id == project_id).options(joinedload(Project.client))
@@ -129,26 +176,76 @@ def create_task(
 
 
 def update_task_status(
-    db: Session, task_id: int, status: str, member_id: int | None = None
+    db: Session,
+    task_id: int,
+    status: str,
+    *,
+    actor_role: str = "admin",
+    actor_member_id: int | None = None,
+    actor_team_id: int | None = None,
 ) -> dict:
-    """Update a task's status and return its previous and current values."""
-    if status not in {"todo", "in_progress", "done"}:
-        raise InvalidInputError("status must be todo, in_progress, or done")
+    """Update a task's status following role, team, and QA review rules."""
+    if status not in VALID_STATUSES:
+        raise InvalidInputError("status must be todo, in_progress, qa, or done")
 
-    task = db.get(Task, task_id)
+    task = db.scalar(
+        select(Task).where(Task.id == task_id).options(joinedload(Task.owner))
+    )
     if task is None:
         raise UnknownTaskError(f"Unknown task_id '{task_id}'")
-    if member_id is not None and task.owner_id != member_id:
-        raise ForbiddenTaskError("Members can update the status of their own tasks only")
 
     old_status = task.status
-    task.status = status
+    new_status = status
+    redirected_to_qa = False
+    message: str | None = None
+
+    if actor_role == "admin":
+        pass
+    elif task.owner_id is None:
+        raise ForbiddenTaskError("Unassigned tasks can only be updated by an admin")
+    elif task.owner_id == actor_member_id:
+        if actor_role == "ai_engineer":
+            pass
+        elif actor_role in {"associate_ai_engineer", "ai_intern"}:
+            if task.status == "done":
+                if status != "done":
+                    raise ForbiddenTaskError("Cannot reopen a completed task")
+            elif status == "done":
+                new_status = "qa"
+                redirected_to_qa = True
+                message = (
+                    "Sent to QA instead of done; a higher role in your team must approve it."
+                )
+        else:
+            raise ForbiddenTaskError("You do not have permission to update this task")
+    else:
+        owner = task.owner
+        is_senior_same_team = (
+            owner is not None
+            and actor_team_id is not None
+            and owner.team_id == actor_team_id
+            and ROLE_RANK.get(actor_role, 0) > ROLE_RANK.get(owner.role, 0)
+        )
+        if not is_senior_same_team:
+            raise ForbiddenTaskError("You do not have permission to update this task")
+        if task.status != "qa":
+            raise ForbiddenTaskError(
+                "You can only approve or send back a junior's task when it is in QA"
+            )
+        if status not in {"in_progress", "done"}:
+            raise ForbiddenTaskError(
+                "Junior tasks in QA can only be approved (done) or sent back (in_progress)"
+            )
+
+    task.status = new_status
     db.commit()
     db.refresh(task)
     return {
         "task_id": task.id,
         "old_status": old_status,
         "new_status": task.status,
+        "redirected_to_qa": redirected_to_qa,
+        "message": message,
     }
 
 
@@ -170,7 +267,7 @@ def update_task_due_date(db: Session, task_id: int, due_date: date) -> dict:
 
 
 def update_task_owner(db: Session, task_id: int, owner_id: int | None) -> dict:
-    """Assign an active team member, or unassign a task."""
+    """Assign an active team member or unassign a task; reassigning a QA task resets it."""
     task = db.get(Task, task_id)
     if task is None:
         raise UnknownTaskError(f"Unknown task_id '{task_id}'")
@@ -184,12 +281,21 @@ def update_task_owner(db: Session, task_id: int, owner_id: int | None) -> dict:
         raise UnknownEntityError(f"Unknown or inactive owner_id '{owner_id}'")
 
     old_owner_id = task.owner_id
-    task.owner_id = owner.id if owner else None
+    new_owner_id = owner.id if owner else None
+    old_status = task.status
+
+    task.owner_id = new_owner_id
+    if task.status == "qa" and new_owner_id != old_owner_id:
+        task.status = "in_progress"
+
     db.commit()
+    db.refresh(task)
     return {
         "task_id": task.id,
         "old_owner_id": old_owner_id,
         "new_owner_id": task.owner_id,
+        "old_status": old_status,
+        "new_status": task.status,
     }
 
 
@@ -253,9 +359,7 @@ def delete_client(db: Session, client_id: int, confirm: bool = False) -> dict:
         raise UnknownClientError(f"Unknown client_id '{client_id}'")
 
     db.scalars(
-        select(Project.id)
-        .where(Project.client_id == client_id)
-        .with_for_update()
+        select(Project.id).where(Project.client_id == client_id).with_for_update()
     ).all()
     project_count = (
         db.scalar(select(func.count(Project.id)).where(Project.client_id == client_id)) or 0
@@ -304,6 +408,17 @@ def _resolve_client(db: Session, client_name: str) -> Client:
     return client
 
 
+def _resolve_team(db: Session, team_name: str) -> Team:
+    cleaned = team_name.strip()
+    team = db.scalar(select(Team).where(func.lower(Team.name) == cleaned.lower()))
+    if team is None:
+        valid_names = db.scalars(select(Team.name).order_by(Team.name)).all()
+        raise UnknownEntityError(
+            f"Unknown team '{cleaned}'. Valid teams: {', '.join(valid_names)}"
+        )
+    return team
+
+
 def _resolve_owner(db: Session, owner_name: str, active_only: bool = False) -> TeamMember:
     cleaned = owner_name.strip()
     conditions = [func.lower(TeamMember.name) == cleaned.lower()]
@@ -322,6 +437,36 @@ def _resolve_owner(db: Session, owner_name: str, active_only: bool = False) -> T
             f"Unknown owner '{cleaned}'. Valid owners: {', '.join(valid_names)}"
         )
     return member
+
+
+def _visibility_condition(actor_role: str, actor_member_id: int | None, actor_team_id: int | None):
+    if actor_role == "admin":
+        return None
+    if actor_role == "ai_intern":
+        return Task.owner_id == actor_member_id
+    junior_roles = JUNIOR_ROLES_BY_ROLE.get(actor_role)
+    if junior_roles and actor_team_id is not None:
+        return or_(
+            Task.owner_id == actor_member_id,
+            and_(
+                TeamMember.team_id == actor_team_id,
+                TeamMember.role.in_(junior_roles),
+            ),
+        )
+    return false()
+
+
+def _pending_review_condition(actor_role: str, actor_team_id: int | None):
+    if actor_role == "admin":
+        return Task.status == "qa"
+    junior_roles = JUNIOR_ROLES_BY_ROLE.get(actor_role)
+    if junior_roles and actor_team_id is not None:
+        return and_(
+            Task.status == "qa",
+            TeamMember.team_id == actor_team_id,
+            TeamMember.role.in_(junior_roles),
+        )
+    return false()
 
 
 def list_clients(db: Session) -> list[Client]:
@@ -348,18 +493,27 @@ def list_tasks(
     *,
     client_name: str | None = None,
     owner_name: str | None = None,
+    team_name: str | None = None,
     status: str | None = None,
     due: str | None = None,
     search: str | None = None,
+    pending_review: bool = False,
     limit: int = 50,
     today: date | None = None,
-    member_id: int | None = None,
+    actor_role: str = "admin",
+    actor_member_id: int | None = None,
+    actor_team_id: int | None = None,
 ) -> dict:
-    """Query tasks with filters, IST date rules, full counts per client, and truncation flag."""
+    """Query tasks with visibility, team, QA review, IST date rules, and full counts."""
     effective_today = today or get_today_ist()
     conditions = []
-    if member_id is not None:
-        conditions.append(Task.owner_id == member_id)
+
+    vis_cond = _visibility_condition(actor_role, actor_member_id, actor_team_id)
+    if vis_cond is not None:
+        conditions.append(vis_cond)
+
+    if pending_review:
+        conditions.append(_pending_review_condition(actor_role, actor_team_id))
 
     if client_name is not None and client_name.strip():
         client = _resolve_client(db, client_name)
@@ -368,6 +522,10 @@ def list_tasks(
     if owner_name is not None and owner_name.strip():
         owner = _resolve_owner(db, owner_name)
         conditions.append(Task.owner_id == owner.id)
+
+    if team_name is not None and team_name.strip():
+        team = _resolve_team(db, team_name)
+        conditions.append(TeamMember.team_id == team.id)
 
     if status is not None:
         conditions.append(Task.status == status)
@@ -390,6 +548,7 @@ def list_tasks(
         .select_from(Task)
         .join(Project, Task.project_id == Project.id)
         .join(Client, Project.client_id == Client.id)
+        .outerjoin(TeamMember, Task.owner_id == TeamMember.id)
         .where(*conditions)
         .group_by(Client.name)
         .order_by(Client.name)
@@ -401,9 +560,10 @@ def list_tasks(
         select(Task)
         .join(Project, Task.project_id == Project.id)
         .join(Client, Project.client_id == Client.id)
+        .outerjoin(TeamMember, Task.owner_id == TeamMember.id)
         .options(
             joinedload(Task.project).joinedload(Project.client),
-            joinedload(Task.owner),
+            joinedload(Task.owner).joinedload(TeamMember.team),
         )
         .where(*conditions)
         .order_by(Task.due_date.asc(), Task.id.asc())
@@ -420,6 +580,13 @@ def list_tasks(
             "client": task.project.client.name,
             "project": task.project.name,
             "owner": task.owner.name if task.owner else None,
+            "team": task.owner.team.name if task.owner and task.owner.team else None,
+            "allowed_statuses": get_allowed_statuses(
+                task,
+                actor_role=actor_role,
+                actor_member_id=actor_member_id,
+                actor_team_id=actor_team_id,
+            ),
         }
         for task in tasks
     ]
