@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
-from app.models import Client, Project, Task, TeamMember
+from app.models import Client, Project, Task, Team, TeamMember
 from seed.load_seed import seed_data
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -40,11 +40,15 @@ def test_project_name_unique_per_client_case_insensitive(db_session) -> None:
 
 def test_team_member_email_unique_case_insensitive(db_session) -> None:
     seed_data(db_session)
+    team_id = db_session.scalar(select(Team.id).limit(1))
+    assert team_id is not None
     db_session.add(
         TeamMember(
             name="Duplicate",
             email="AARAV@E2M.EXAMPLE",
             password_hash="hashed",
+            role="ai_intern",
+            team_id=team_id,
         )
     )
     with pytest.raises(IntegrityError):
@@ -117,7 +121,8 @@ def test_seed_counts_and_idempotency(db_session) -> None:
     second_counts = seed_data(db_session)
 
     assert first_counts == {
-        "team_members": 6,
+        "teams": 2,
+        "team_members": 7,
         "clients": 5,
         "projects": 12,
         "tasks": 60,
@@ -152,12 +157,18 @@ def test_seed_counts_and_idempotency(db_session) -> None:
     assert bcrypt.checkpw(expected_pw, member.password_hash.encode("utf-8"))
     members = db_session.scalars(select(TeamMember)).all()
     demo_members = [member for member in members if member.email != "admin@e2m.example"]
-    assert all(member.role == "member" and member.is_active for member in demo_members)
+    assert len(demo_members) == 6
+    assert all(
+        member.role in {"ai_engineer", "associate_ai_engineer", "ai_intern"}
+        and member.team_id is not None
+        and member.is_active
+        for member in demo_members
+    )
     admin = db_session.scalar(
         select(TeamMember).where(func.lower(TeamMember.email) == "admin@e2m.example")
     )
     assert admin is not None
-    assert admin.role == "admin" and admin.is_active
+    assert admin.role == "admin" and admin.team_id is None and admin.is_active
     assert bcrypt.checkpw(
         get_settings().seed_admin_password.encode("utf-8"),
         admin.password_hash.encode("utf-8"),

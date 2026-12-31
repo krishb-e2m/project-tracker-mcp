@@ -60,6 +60,8 @@ def test_admin_login_and_auth_me(api_client: TestClient) -> None:
         "name": "Project Admin",
         "email": "admin@e2m.example",
         "role": "admin",
+        "team_id": None,
+        "team": None,
     }
 
 
@@ -98,8 +100,8 @@ def test_team_members_with_valid_jwt(api_client: TestClient) -> None:
     )
     assert response.status_code == 200
     members = response.json()
-    assert len(members) == 6
-    assert set(members[0].keys()) == {"id", "name", "email", "role", "is_active"}
+    assert len(members) == 7
+    assert set(members[0].keys()) == {"id", "name", "email", "role", "team_id", "team", "is_active"}
     assert all("password_hash" not in member for member in members)
 
 
@@ -136,7 +138,7 @@ def test_team_members_with_api_key(api_client: TestClient) -> None:
         headers={"X-API-Key": settings.mcp_api_key},
     )
     assert ok_resp.status_code == 200
-    assert len(ok_resp.json()) == 6
+    assert len(ok_resp.json()) == 7
 
     bad_resp = api_client.get(
         "/team-members",
@@ -149,10 +151,16 @@ def test_reseed_updates_password_only_when_changed(db_session) -> None:
     seed_data(db_session, demo_password="old-demo-password")
 
     custom_hash = hash_password("custom-member-secret")
+    team_id = db_session.scalar(
+        select(TeamMember.team_id).where(func.lower(TeamMember.email) == "aarav@e2m.example")
+    )
+    assert team_id is not None
     custom_member = TeamMember(
         name="Custom Member",
         email="custom@e2m.example",
         password_hash=custom_hash,
+        role="ai_intern",
+        team_id=team_id,
     )
     db_session.add(custom_member)
     db_session.flush()
