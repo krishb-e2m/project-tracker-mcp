@@ -4,11 +4,27 @@ export const API_BASE_URL =
 const TOKEN_STORAGE_KEY = "pt_access_token";
 export const UNAUTHORIZED_EVENT = "project-tracker:unauthorized";
 
+export type UserRole =
+  | "admin"
+  | "ai_engineer"
+  | "associate_ai_engineer"
+  | "ai_intern";
+
+export type TaskStatus = "todo" | "in_progress" | "qa" | "done";
+
 export interface CurrentUser {
   id: number;
   name: string;
   email: string;
-  role: "admin" | "member";
+  role: UserRole;
+  team_id: number | null;
+  team: string | null;
+}
+
+export interface TeamItem {
+  id: number;
+  name: string;
+  created_at: string;
 }
 
 export interface TeamMember {
@@ -41,18 +57,30 @@ export interface TeamMemberItem {
   id: number;
   name: string;
   email: string;
-  role: "admin" | "member";
+  role: UserRole;
+  team_id: number | null;
+  team: string | null;
   is_active: boolean;
 }
 
 export interface TaskItem {
   id: number;
   title: string;
-  status: "todo" | "in_progress" | "done";
+  status: TaskStatus;
   due_date: string;
   client: string;
   project: string;
   owner: string | null;
+  team: string | null;
+  allowed_statuses: TaskStatus[];
+}
+
+export interface TaskStatusUpdateResponse {
+  task_id: number;
+  old_status: TaskStatus;
+  new_status: TaskStatus;
+  redirected_to_qa: boolean;
+  message: string | null;
 }
 
 export interface TaskListResponse {
@@ -216,6 +244,10 @@ export async function createProject(client: string, name: string): Promise<Proje
   });
 }
 
+export async function fetchTeams(): Promise<TeamItem[]> {
+  return authFetch<TeamItem[]>("/teams", "Failed to load teams");
+}
+
 export async function fetchTeamMembers(): Promise<TeamMemberItem[]> {
   return authFetch<TeamMemberItem[]>("/team-members", "Failed to load team members");
 }
@@ -224,6 +256,8 @@ export async function createTeamMember(input: {
   name: string;
   email: string;
   password: string;
+  role: UserRole;
+  team_id: number | null;
 }): Promise<TeamMemberItem> {
   return authFetch<TeamMemberItem>("/team-members", "Failed to add team member", {
     method: "POST",
@@ -232,9 +266,13 @@ export async function createTeamMember(input: {
   });
 }
 
-export async function setTeamMemberActive(
+export async function updateTeamMember(
   memberId: number,
-  isActive: boolean
+  input: {
+    is_active?: boolean;
+    role?: UserRole;
+    team_id?: number | null;
+  }
 ): Promise<TeamMemberItem> {
   return authFetch<TeamMemberItem>(
     `/team-members/${memberId}`,
@@ -242,7 +280,7 @@ export async function setTeamMemberActive(
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_active: isActive }),
+      body: JSON.stringify(input),
     }
   );
 }
@@ -252,7 +290,7 @@ export async function createTask(input: {
   title: string;
   due_date: string;
   owner: string | null;
-  status: TaskItem["status"];
+  status: TaskStatus;
 }): Promise<TaskItem> {
   return authFetch<TaskItem>("/tasks", "Failed to create task", {
     method: "POST",
@@ -263,28 +301,40 @@ export async function createTask(input: {
 
 export async function fetchTasks(params: {
   client?: string;
+  team?: string;
   due?: DueFilter;
+  pendingReview?: boolean;
 }): Promise<TaskListResponse> {
   const search = new URLSearchParams();
   search.set("limit", "200");
   if (params.client) {
     search.set("client", params.client);
   }
+  if (params.team) {
+    search.set("team", params.team);
+  }
   if (params.due && params.due !== "all") {
     search.set("due", params.due);
+  }
+  if (params.pendingReview) {
+    search.set("pending_review", "true");
   }
   return authFetch<TaskListResponse>(`/tasks?${search.toString()}`, "Failed to load tasks");
 }
 
 export async function updateTaskStatus(
   taskId: number,
-  status: TaskItem["status"]
-): Promise<void> {
-  await authFetch(`/tasks/${taskId}/status`, "Failed to update task status", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status }),
-  });
+  status: TaskStatus
+): Promise<TaskStatusUpdateResponse> {
+  return authFetch<TaskStatusUpdateResponse>(
+    `/tasks/${taskId}/status`,
+    "Failed to update task status",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }
+  );
 }
 
 export async function updateTaskDueDate(taskId: number, dueDate: string): Promise<void> {
